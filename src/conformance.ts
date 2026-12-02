@@ -131,6 +131,18 @@ export function completeResult(
   };
 }
 
+// Tool names SHOULD be 1-128 characters of A-Z a-z 0-9 _ - . so that
+// clients, gateways and the Mcp-Name header carry them unchanged.
+const TOOL_NAME_RE = /^[A-Za-z0-9_.-]{1,128}$/;
+
+export function assertToolName(name: string): void {
+  if (!TOOL_NAME_RE.test(name)) {
+    throw new Error(
+      `Tool.name must be 1-128 characters of A-Z a-z 0-9 _ - . (got ${JSON.stringify(name.slice(0, 140))})`,
+    );
+  }
+}
+
 export function decodeJsonOrUndefined(raw: string | Uint8Array): unknown {
   try {
     const text =

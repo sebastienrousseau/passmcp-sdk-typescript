@@ -3,6 +3,7 @@
 
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import {
+  assertToolName,
   completeResult,
   decodeJsonOrUndefined,
   isRemovedMethod,
@@ -150,9 +151,7 @@ export class McpServer {
   }
 
   registerTool(tool: Tool, handler: ToolHandler): void {
-    if (tool.name.trim() === "") {
-      throw new Error("Tool.name must be non-empty");
-    }
+    assertToolName(tool.name);
     this.tools.set(tool.name, { tool, handler });
   }
 

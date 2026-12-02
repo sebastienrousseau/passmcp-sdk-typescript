@@ -125,6 +125,15 @@ test("discover, resources/read and lists carry cache hints, defaulting to 0/priv
   assert.equal(read?.result?.cacheScope, "public");
 });
 
+test("registerTool refuses names outside 1-128 chars of [A-Za-z0-9_.-]", () => {
+  const srv = new McpServer({ name: "names", version: "1" });
+  for (const bad of ["has space", "slash/name", "é", "x".repeat(129)]) {
+    assert.throws(() => srv.registerTool({ name: bad }, () => "x"), Error, bad);
+  }
+  srv.registerTool({ name: "ok.name-1_A", readOnlyHint: true }, () => "x");
+  srv.registerTool({ name: "y".repeat(128), readOnlyHint: true }, () => "y");
+});
+
 function post(headers: Record<string, string>, body: unknown): Request {
   return new Request(ENDPOINT, { method: "POST", headers, body: JSON.stringify(body) });
 }
