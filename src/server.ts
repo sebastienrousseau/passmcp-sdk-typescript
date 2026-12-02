@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import { decodeJsonOrUndefined, metaRefusal } from "./conformance.ts";
+import { decodeJsonOrUndefined, isRemovedMethod, metaRefusal } from "./conformance.ts";
 import { OriginGuard, type OriginGuardOptions } from "./origin.ts";
 import { CacheHints, type CacheHintsInit, type CacheScope, validateObjectSchema } from "./schema.ts";
 import {
@@ -350,7 +350,8 @@ export class McpServer {
         "prompts/list": () => this.handlePromptsList(),
         "prompts/get": () => this.handlePromptsGet(params),
       };
-    const handler = Object.hasOwn(routes, method) ? routes[method] : undefined;
+    const handler =
+      Object.hasOwn(routes, method) && !isRemovedMethod(this, method) ? routes[method] : undefined;
     if (!handler) {
       throw new JsonRpcError(METHOD_NOT_FOUND, `Method not found: ${method}`);
     }

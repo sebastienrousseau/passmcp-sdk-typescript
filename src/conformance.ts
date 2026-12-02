@@ -31,6 +31,24 @@ export function servesHandshakeEra(view: RevisionView): boolean {
   return view.supportedVersions.some((v) => v !== REVISION_2026_07_28);
 }
 
+// Methods 2026-07-28 removed. A server answers them only while it declares a
+// handshake-era revision in supportedVersions; otherwise they are -32601.
+const REMOVED_METHODS: ReadonlySet<string> = new Set([
+  "initialize",
+  "ping",
+  "logging/setLevel",
+  "resources/subscribe",
+  "resources/unsubscribe",
+]);
+
+export function isRemovedMethod(view: RevisionView, method: string): boolean {
+  return (
+    view.revision === REVISION_2026_07_28 &&
+    REMOVED_METHODS.has(method) &&
+    !servesHandshakeEra(view)
+  );
+}
+
 function requestMeta(params: unknown): Record<string, unknown> {
   return isRecord(params) && isRecord(params._meta) ? params._meta : {};
 }
@@ -79,6 +97,9 @@ export function metaRefusal(
   statelessHint: boolean,
 ): JsonRpcResponse | null {
   if (!isRecord(req) || !Object.hasOwn(req, "id") || typeof req.method !== "string") {
+    return null;
+  }
+  if (isRemovedMethod(view, req.method)) {
     return null;
   }
   if (!isStatelessRequest(view, req.method, req.params, statelessHint)) {

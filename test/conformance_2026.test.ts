@@ -73,6 +73,17 @@ test("a 2026-07-28-only server requires _meta on every request", async () => {
   assert.equal(bare?.error?.code, INVALID_PARAMS);
 });
 
+test("removed methods answer -32601 unless older revisions are declared", async () => {
+  const only2026 = buildServer([REVISION_2026_07_28]);
+  for (const method of ["initialize", "ping", "logging/setLevel", "resources/subscribe"]) {
+    const resp = await call(only2026, method, { _meta: STATELESS_META });
+    assert.equal(resp?.error?.code, METHOD_NOT_FOUND, method);
+  }
+  const both = buildServer();
+  const ping = await call(both, "ping", { _meta: STATELESS_META });
+  assert.equal(ping?.error, undefined);
+});
+
 function post(headers: Record<string, string>, body: unknown): Request {
   return new Request(ENDPOINT, { method: "POST", headers, body: JSON.stringify(body) });
 }
