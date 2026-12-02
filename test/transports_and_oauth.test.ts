@@ -386,6 +386,16 @@ test("computes and verifies RFC 7636 S256 PKCE challenges and Bearer challenges"
   assert.equal(quoted.scope, "s");
 });
 
+test("parseBearerChallenge reads a hostile header in linear time", () => {
+  // A long run of token characters with no '=' made the old regex scan
+  // quadratic (about 2 s at 20 000 characters).
+  for (const tail of ["-".repeat(50_000), `k="${"a".repeat(50_000)}`, " ".repeat(50_000)]) {
+    const start = performance.now();
+    parseBearerChallenge(`Bearer ${tail}`);
+    assert.ok(performance.now() - start < 250, `took ${performance.now() - start} ms`);
+  }
+});
+
 test("derives and validates RFC 9728 Protected Resource Metadata", () => {
   assert.deepEqual(protectedResourceMetadataUrls("https://mcp.example.com/mcp"), [
     "https://mcp.example.com/.well-known/oauth-protected-resource/mcp",

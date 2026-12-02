@@ -5,9 +5,6 @@ import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { isRecord } from "./types.ts";
 
 const PKCE_UNRESERVED_RE = /^[A-Za-z0-9\-._~]{43,128}$/;
-// An auth-param value is a token or an RFC 9110 quoted-string, whose
-// quoted-pairs (a backslash and the character it escapes) are unescaped.
-const AUTH_PARAM_RE = /([A-Za-z0-9_-]+)\s*=\s*(?:"((?:[^"\\]|\\.)*)"|([^\s,]+))/g;
 
 export class OAuthError extends Error {
   constructor(message: string) {
@@ -96,12 +93,64 @@ export function buildBearerChallenge(init?: BearerChallengeInit): string {
   return parts.length === 0 ? "Bearer" : `Bearer ${parts.join(", ")}`;
 }
 
+// The auth-params of a challenge are read in one left-to-right pass, so a
+// hostile header costs time linear in its length. A value is a token or an
+// RFC 9110 quoted-string, whose quoted-pairs (a backslash and the character
+// it escapes) are unescaped; an unterminated quote is read as a token.
+interface Cursor {
+  readonly s: string;
+  i: number;
+}
+
+const TOKEN_CHAR = /[A-Za-z0-9_-]/;
+const SPACE = /\s/;
+const SEPARATOR = /[\s,]/;
+const VALUE_CHAR = /[^\s,]/;
+
+function takeWhile(c: Cursor, re: RegExp): string {
+  const start = c.i;
+  while (c.i < c.s.length && re.test(c.s[c.i])) {
+    c.i += 1;
+  }
+  return c.s.slice(start, c.i);
+}
+
+function takeQuoted(c: Cursor): string | null {
+  let out = "";
+  for (let i = c.i + 1; i < c.s.length; i += 1) {
+    const ch = c.s[i];
+    if (ch === '"') {
+      c.i = i + 1;
+      return out;
+    }
+    if (ch === "\\" && i + 1 < c.s.length) {
+      i += 1;
+    }
+    out += c.s[i];
+  }
+  return null;
+}
+
+function takeValue(c: Cursor): string {
+  const quoted = c.s[c.i] === '"' ? takeQuoted(c) : null;
+  return quoted ?? takeWhile(c, VALUE_CHAR);
+}
+
 function extractAuthParams(afterScheme: string): Record<string, string> {
   const parsed: Record<string, string> = {};
-  for (const match of afterScheme.trim().matchAll(AUTH_PARAM_RE)) {
-    const key = match[1].toLowerCase();
-    const val = match[2] !== undefined ? match[2].replace(/\\(.)/g, "$1") : match[3];
-    parsed[key] = val !== undefined ? val : "";
+  const c: Cursor = { s: afterScheme.trim(), i: 0 };
+  while (c.i < c.s.length) {
+    takeWhile(c, SEPARATOR);
+    const key = takeWhile(c, TOKEN_CHAR);
+    takeWhile(c, SPACE);
+    if (key === "" || c.s[c.i] !== "=") {
+      // Skip a character that can start neither a key nor a separator.
+      c.i += key === "" && c.i < c.s.length ? 1 : 0;
+      continue;
+    }
+    c.i += 1;
+    takeWhile(c, SPACE);
+    parsed[key.toLowerCase()] = takeValue(c);
   }
   return parsed;
 }

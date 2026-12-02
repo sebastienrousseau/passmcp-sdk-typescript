@@ -83,6 +83,10 @@ release stream with its first signed tag.
   `\"` or `\\` inside a quoted auth-param value is unescaped instead of
   ending the value early, so it reads back every value `buildBearerChallenge`
   writes.
+- **`parseBearerChallenge` runs in linear time**: the auth-param regex took
+  time quadratic in a header made of a long run of token characters (about
+  7 s at 40 000 characters; CodeQL `js/polynomial-redos`). A one-pass
+  tokenizer reads the same parameters.
 - **Authorization Server Metadata issuer comparison is exact** (RFC 8414
   section 3.3): `validateAuthorizationServerMetadata` no longer trims trailing
   slashes before comparing with the expected issuer.
