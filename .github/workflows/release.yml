@@ -2,9 +2,11 @@
 # SPDX-License-Identifier: Apache-2.0
 
 # A release is the source archive, its SLSA build provenance and the
-# release page. The provenance bundle is attached to the release so whoever
-# has the archive can verify it with
-# `gh attestation verify <archive> --owner sebastienrousseau`.
+# release page, then the npm package. The provenance bundle is attached to
+# the release so whoever has the archive can verify it with
+# `gh attestation verify <archive> --owner sebastienrousseau`; the npm
+# package carries npm provenance. Only a v* tag on main publishes; a manual
+# run is a dry run of both jobs. Pull requests never trigger it.
 name: Release
 
 on:
@@ -118,3 +120,64 @@ jobs:
           set -euo pipefail
           gh release create "${TAG}" --title "passmcp-sdk-typescript ${TAG#v}" \
             --notes-file notes.md --verify-tag "${RUNNER_TEMP}"/assets/*
+
+  # Publishes @passmcp/sdk to npm once the GitHub release exists. npm
+  # trusted publishing (OIDC, id-token: write) is tried first; until a
+  # trusted publisher is configured for the package, the NPM_TOKEN secret
+  # authenticates. Either way the package gets npm provenance.
+  npm:
+    name: Publish to npm
+    needs: release
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      DRY_RUN: ${{ github.event_name == 'workflow_dispatch' }}
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          show-progress: false
+
+      - name: Set up Node.js and the npm registry
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+          registry-url: "https://registry.npmjs.org"
+          package-manager-cache: false
+
+      # Trusted publishing needs npm 11.5.1 or later.
+      - name: Check the npm version
+        run: |
+          set -euo pipefail
+          npm --version
+          node -e 'const [a,b,c]=process.argv[1].split(".").map(Number);process.exit(a>11||(a===11&&(b>5||(b===5&&c>=1)))?0:1)' "$(npm --version)"
+
+      - name: Verify the version
+        run: |
+          set -euo pipefail
+          if [ "${DRY_RUN}" = "true" ]; then
+            tag="v$(node -p 'require("./package.json").version')"
+          else
+            tag="${GITHUB_REF_NAME}"
+          fi
+          scripts/verify-release-versions.sh "${tag}"
+
+      - name: Install development dependencies (lockfile)
+        run: npm ci --ignore-scripts
+
+      - name: Build, test and check the package
+        run: make typecheck test pack-check
+
+      - name: Publish
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          set -euo pipefail
+          dry=()
+          [ "${DRY_RUN}" = "true" ] && dry=(--dry-run)
+          npm publish --provenance --access public --ignore-scripts "${dry[@]}"
+

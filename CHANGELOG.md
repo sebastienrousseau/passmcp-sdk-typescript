@@ -23,6 +23,13 @@ release stream with its first signed tag.
   `authorization_response_iss_parameter_supported`, which
   `AuthorizationServerMetadata` now exposes as
   `authorizationResponseIssParameterSupported`.
+- **npm publishing**: a `v*` tag on `main` publishes `@passmcp/sdk` to npm
+  after the GitHub release, from the `npm` job in
+  `.github/workflows/release.yml` (Node.js 24, `npm publish --provenance
+  --access public`), with npm trusted publishing (OIDC) or, until one is
+  configured, the `NPM_TOKEN` secret. A manual run is a dry run; pull
+  requests never trigger it. `scripts/verify-release-versions.sh` now also
+  requires `package.json` to carry the tag's version.
 - **Release provenance**: each GitHub release attaches the source archive
   and its SLSA build provenance bundle (`*.tar.gz.intoto.jsonl`); verify
   with `gh attestation verify <archive> --owner sebastienrousseau`. The
