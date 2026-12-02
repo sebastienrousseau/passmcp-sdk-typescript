@@ -28,7 +28,7 @@ export type TransportCallable = (
   request: JsonRpcRequest,
 ) => Promise<JsonRpcResponse | null> | JsonRpcResponse | null;
 
-const CLIENT_INFO = { name: "@passmcp/sdk", version: "0.0.10" };
+const CLIENT_INFO = { name: "@passmcp/sdk", version: "0.0.11" };
 
 // withRequestMeta adds the per-request metadata 2026-07-28 requires on every
 // request. initialize is the handshake-era opener and keeps its own shape,

@@ -39,7 +39,7 @@
 ## Install
 
 ```sh
-npm install @passmcp/sdk@0.0.10
+npm install @passmcp/sdk@0.0.11
 ```
 
 ---
@@ -60,7 +60,7 @@ npm install @passmcp/sdk@0.0.10
 import { readFileSync } from "node:fs";
 import { McpServer, parseStatement } from "@passmcp/sdk";
 
-const srv = new McpServer({ name: "billing", version: "0.0.10" });
+const srv = new McpServer({ name: "billing", version: "0.0.11" });
 srv.registerTool(
   { name: "health", description: "Read-only health probe", readOnlyHint: true },
   async () => ({ content: [{ type: "text", text: "ok" }] }),
@@ -76,7 +76,7 @@ if (!st.covers("http", "https://mcp.example.com/mcp")) {
 
 ## The passmcp-sdk-typescript ecosystem
 
-Every component is released at **0.0.10** and moves in lockstep: one version across the family, released together ([docs/ecosystem.md](https://github.com/sebastienrousseau/passmcp/blob/main/docs/ecosystem.md)).
+Every component is released at **0.0.11** and moves in lockstep: one version across the family, released together ([docs/ecosystem.md](https://github.com/sebastienrousseau/passmcp/blob/main/docs/ecosystem.md)).
 
 | Component | Purpose | Use case |
 | :--- | :--- | :--- |
