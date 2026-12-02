@@ -28,6 +28,13 @@ release stream with its first signed tag.
   with `gh attestation verify <archive> --owner sebastienrousseau`. The
   release page's checksums now cover every attached asset.
 
+- **Property-based fuzzing with fast-check** (`test/fuzz.test.ts`, run by
+  `make test` and at length by `make fuzz` and CI): JSON-RPC framing,
+  Streamable HTTP header and request validation, the Bearer challenge
+  round trip and the exact issuer comparisons. fast-check is a development
+  dependency, installed from `package-lock.json`; the package still has no
+  runtime dependencies.
+
 ### Changed
 
 - **Stateless requests must carry their `_meta`** (MCP `2026-07-28`): a request

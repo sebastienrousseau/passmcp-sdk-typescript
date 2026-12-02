@@ -36,5 +36,8 @@
     "passmcp",
     "in-toto",
     "attestation"
-  ]
+  ],
+  "devDependencies": {
+    "fast-check": "4.11.0"
+  }
 }

@@ -54,8 +54,17 @@ jobs:
       - name: REUSE compliance
         run: make reuse REUSE="${RUNNER_TEMP}/lint/bin/reuse"
 
-      - name: Unit and conformance tests
+      # fast-check is the only package, a development one; npm ci installs
+      # exactly what package-lock.json records, install scripts off.
+      - name: Install development dependencies (lockfile)
+        run: npm ci --ignore-scripts
+
+      - name: Unit, conformance and property tests
         run: make test
+
+      - name: Fuzz (fast-check, longer run)
+        if: matrix.node-version == '24'
+        run: make fuzz
 
       - name: Runnable example
         run: make example
