@@ -23,6 +23,12 @@ release stream with its first signed tag.
   `authorization_response_iss_parameter_supported`, which
   `AuthorizationServerMetadata` now exposes as
   `authorizationResponseIssParameterSupported`.
+- **Approved dependencies recorded**: ADR 0002 records the approval of
+  `typescript`, `@types/node`, `@jazzer.js/core` and npm publishing, with
+  each one's pin, what it pulls in and why it is not built in-house. It also
+  explains why Jazzer.js is not installed yet: every `tar` its build tool
+  can resolve is under a published advisory until a seven-day-old patched
+  release exists.
 - **npm publishing**: a `v*` tag on `main` publishes `@passmcp/sdk` to npm
   after the GitHub release, from the `npm` job in
   `.github/workflows/release.yml` (Node.js 24, `npm publish --provenance
