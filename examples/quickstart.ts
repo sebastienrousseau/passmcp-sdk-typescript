@@ -16,7 +16,7 @@ const repoRoot = resolve(import.meta.dirname, "..");
 
 const srv = new McpServer({
   name: "billing",
-  version: "0.0.10",
+  version: "0.0.11",
   cacheHints: new CacheHints(60_000, "private"),
   originGuard: new OriginGuard(["https://console.example.com"]),
 });

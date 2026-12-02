@@ -113,4 +113,4 @@ export {
   UNSUPPORTED_PROTOCOL_VERSION,
 } from "./types.ts";
 
-export const SDK_VERSION = "0.0.10";
+export const SDK_VERSION = "0.0.11";
