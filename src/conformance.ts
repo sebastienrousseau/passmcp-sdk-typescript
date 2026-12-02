@@ -18,6 +18,7 @@ import {
   type McpRevision,
   META_CLIENT_CAPABILITIES,
   META_PROTOCOL_VERSION,
+  META_SERVER_INFO,
   REVISION_2026_07_28,
   rpcError,
 } from "./types.ts";
@@ -113,6 +114,21 @@ export function metaRefusal(
   return rpcError(id, INVALID_PARAMS, `Invalid params: _meta is missing ${missing.join(", ")}`, {
     missing,
   });
+}
+
+// completeResult stamps a stateless result with the resultType every
+// 2026-07-28 result carries, and the serverInfo servers SHOULD put in each
+// result's _meta. A handler that already chose a resultType keeps it.
+export function completeResult(
+  result: Record<string, unknown>,
+  serverInfo: Readonly<Record<string, string>>,
+): Record<string, unknown> {
+  const meta = isRecord(result._meta) ? result._meta : {};
+  return {
+    ...result,
+    resultType: typeof result.resultType === "string" ? result.resultType : "complete",
+    _meta: { ...meta, [META_SERVER_INFO]: { ...serverInfo } },
+  };
 }
 
 export function decodeJsonOrUndefined(raw: string | Uint8Array): unknown {

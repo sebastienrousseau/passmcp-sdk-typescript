@@ -75,10 +75,10 @@ test("StdioTransport connects in-memory and spawns examples/stdio-server.mjs", a
     transportKind: "stdio",
   });
   const disc = await memClient.discover();
-  assert.equal(disc.resultType, "discover");
-  assert.deepEqual(await memClient.callTool("status"), {
-    content: [{ type: "text", text: "ready" }],
-  });
+  assert.equal(disc.resultType, "complete");
+  assert.deepEqual((await memClient.callTool("status")).content, [
+    { type: "text", text: "ready" },
+  ]);
   await memClient.close();
 
   const childClient = McpClient.fromStdio({
@@ -87,7 +87,7 @@ test("StdioTransport connects in-memory and spawns examples/stdio-server.mjs", a
   });
   try {
     const childDisc = await childClient.discover();
-    assert.equal(childDisc.resultType, "discover");
+    assert.equal(childDisc.resultType, "complete");
     assert.deepEqual(childDisc.supportedVersions, [...SUPPORTED_REVISIONS]);
     const meta = childDisc._meta as Record<string, unknown>;
     assert.deepEqual(meta[META_SERVER_INFO], {

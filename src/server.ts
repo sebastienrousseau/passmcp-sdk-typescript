@@ -2,7 +2,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import { decodeJsonOrUndefined, isRemovedMethod, metaRefusal } from "./conformance.ts";
+import {
+  completeResult,
+  decodeJsonOrUndefined,
+  isRemovedMethod,
+  isStatelessRequest,
+  metaRefusal,
+} from "./conformance.ts";
 import { OriginGuard, type OriginGuardOptions } from "./origin.ts";
 import { CacheHints, type CacheHintsInit, type CacheScope, validateObjectSchema } from "./schema.ts";
 import {
@@ -211,7 +217,6 @@ export class McpServer {
     const caps = this.capabilities();
     const info = { name: this.name, version: this.version };
     const res: Record<string, unknown> = {
-      resultType: "discover",
       protocolVersion: this.revision,
       supportedVersions: [...this.supportedVersions],
       serverInfo: info,
@@ -362,12 +367,15 @@ export class McpServer {
     reqId: string | number | null,
     method: string,
     params: Record<string, unknown>,
+    stateless: boolean,
   ): Promise<JsonRpcResponse> {
     if (method === "notifications/initialized") {
       return rpcResult(reqId, {});
     }
     try {
-      return rpcResult(reqId, await this.dispatch(method, params));
+      const result = await this.dispatch(method, params);
+      const info = { name: this.name, version: this.version };
+      return rpcResult(reqId, stateless ? completeResult(result, info) : result);
     } catch (err) {
       if (err instanceof JsonRpcError) {
         return rpcError(reqId, err.code, err.message, err.data);
@@ -399,7 +407,8 @@ export class McpServer {
     if (refusal !== null) {
       return refusal;
     }
-    return this.executeRpc(reqId, method, req.params ?? {});
+    const stateless = isStatelessRequest(this, method, req.params, options?.stateless === true);
+    return this.executeRpc(reqId, method, req.params ?? {}, stateless);
   }
 
   async handleJson(raw: string | Uint8Array): Promise<string | null> {

@@ -375,15 +375,15 @@ test("enforces Policy readOnlyHint=true default and verified Statement gates", a
   srv.registerTool({ name: "drop_table", readOnlyHint: false }, () => "dropped");
 
   const client = McpClient.fromServer(srv);
-  assert.deepEqual(await client.callTool("status"), { content: [{ type: "text", text: "green" }] });
+  assert.deepEqual((await client.callTool("status")).content, [{ type: "text", text: "green" }]);
   await assert.rejects(() => client.callTool("drop_table"), PolicyViolationError);
 
   const mutClient = McpClient.fromServer(srv, {
     policy: new Policy({ allowMutations: true }),
   });
-  assert.deepEqual(await mutClient.callTool("drop_table"), {
-    content: [{ type: "text", text: "dropped" }],
-  });
+  assert.deepEqual((await mutClient.callTool("drop_table")).content, [
+    { type: "text", text: "dropped" },
+  ]);
 
   const st = parseStatement(readFileSync(join(FIXTURE_PATH), "utf8"));
   const strictClient = McpClient.fromServer(srv, {
@@ -410,8 +410,8 @@ test("enforces Policy readOnlyHint=true default and verified Statement gates", a
       requiredChecks: ["auth.unauthenticated_tools"],
     }),
   });
-  assert.deepEqual(await gatedClient.callTool("status"), {
-    content: [{ type: "text", text: "green" }],
-  });
+  assert.deepEqual((await gatedClient.callTool("status")).content, [
+    { type: "text", text: "green" },
+  ]);
   await assert.rejects(() => gatedClient.callTool("missing"), JsonRpcError);
 });

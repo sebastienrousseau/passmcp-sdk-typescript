@@ -84,6 +84,22 @@ test("removed methods answer -32601 unless older revisions are declared", async 
   assert.equal(ping?.error, undefined);
 });
 
+test("every stateless result carries resultType complete and serverInfo", async () => {
+  const srv = buildServer();
+  for (const [method, params] of [
+    ["server/discover", {}],
+    ["tools/list", {}],
+    ["tools/call", { name: "status", arguments: {} }],
+    ["resources/read", { uri: "docs://readme" }],
+    ["prompts/get", { name: "greet" }],
+  ] as const) {
+    const resp = await call(srv, method, { ...params, _meta: STATELESS_META });
+    assert.equal(resp?.result?.resultType, "complete", method);
+    const meta = resp?.result?._meta as Record<string, unknown>;
+    assert.deepEqual(meta[META_SERVER_INFO], { name: "conformance", version: "0.0.11" }, method);
+  }
+});
+
 function post(headers: Record<string, string>, body: unknown): Request {
   return new Request(ENDPOINT, { method: "POST", headers, body: JSON.stringify(body) });
 }
