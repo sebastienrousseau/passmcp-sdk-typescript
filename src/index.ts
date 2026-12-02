@@ -54,6 +54,7 @@ export {
   parseBearerChallenge,
   protectedResourceMetadataUrl,
   protectedResourceMetadataUrls,
+  validateAuthorizationResponseIssuer,
   validateAuthorizationServerMetadata,
   validateProtectedResourceMetadata,
   verifyS256,

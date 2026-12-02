@@ -35,6 +35,7 @@ export interface AuthorizationServerMetadata {
   readonly codeChallengeMethodsSupported: readonly string[];
   readonly registrationEndpoint: string;
   readonly scopesSupported: readonly string[];
+  readonly authorizationResponseIssParameterSupported: boolean;
 }
 
 export function generatePkceVerifier(length = 64): string {
@@ -269,6 +270,10 @@ export function validateAuthorizationServerMetadata(
   if (reg !== undefined && typeof reg !== "string") {
     throw new OAuthError("registration_endpoint must be a string");
   }
+  const issSupported = doc.authorization_response_iss_parameter_supported;
+  if (issSupported !== undefined && typeof issSupported !== "boolean") {
+    throw new OAuthError("authorization_response_iss_parameter_supported must be a boolean");
+  }
   return {
     issuer,
     authorizationEndpoint,
@@ -276,5 +281,30 @@ export function validateAuthorizationServerMetadata(
     codeChallengeMethodsSupported: methods,
     registrationEndpoint: reg ?? "",
     scopesSupported: readStringList(doc, "scopes_supported"),
+    authorizationResponseIssParameterSupported: issSupported === true,
   };
+}
+
+// validateAuthorizationResponseIssuer applies RFC 9207 to the iss parameter
+// of an authorization response. A present iss must equal the issuer of the
+// authorization server the request was sent to, by exact string comparison
+// (no trailing-slash trimming, no case folding); a missing one is refused
+// when that server advertised authorization_response_iss_parameter_supported.
+export function validateAuthorizationResponseIssuer(
+  iss: string | null | undefined,
+  metadata: AuthorizationServerMetadata,
+): void {
+  if (iss === undefined || iss === null) {
+    if (metadata.authorizationResponseIssParameterSupported) {
+      throw new OAuthError(
+        "Authorization response is missing 'iss', which the authorization server advertises (RFC 9207)",
+      );
+    }
+    return;
+  }
+  if (iss !== metadata.issuer) {
+    throw new OAuthError(
+      `Authorization response issuer mismatch: got "${iss}", expected "${metadata.issuer}" (RFC 9207)`,
+    );
+  }
 }

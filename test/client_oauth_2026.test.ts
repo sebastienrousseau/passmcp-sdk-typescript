@@ -3,7 +3,6 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import * as sdk from "@passmcp/sdk";
 import {
   type JsonRpcRequest,
   McpClient,
@@ -11,6 +10,7 @@ import {
   OAuthError,
   REVISION_2026_07_28,
   StreamableHttpHandler,
+  validateAuthorizationResponseIssuer as check,
   validateAuthorizationServerMetadata,
 } from "@passmcp/sdk";
 
@@ -80,4 +80,23 @@ test("Authorization Server Metadata issuer is compared exactly (RFC 8414 3.3)", 
       ),
     OAuthError,
   );
+});
+
+test("RFC 9207 iss in the authorization response is checked exactly", () => {
+  const advertised = validateAuthorizationServerMetadata({
+    ...AS_DOC,
+    authorization_response_iss_parameter_supported: true,
+  });
+  assert.equal(advertised.authorizationResponseIssParameterSupported, true);
+  check("https://auth.example.com/tenant", advertised);
+  for (const bad of ["https://auth.example.com/tenant/", "https://Auth.example.com/tenant"]) {
+    assert.throws(() => check(bad, advertised), OAuthError, bad);
+  }
+  assert.throws(() => check(undefined, advertised), OAuthError);
+  assert.throws(() => check(null, advertised), OAuthError);
+
+  const silent = validateAuthorizationServerMetadata(AS_DOC);
+  assert.equal(silent.authorizationResponseIssParameterSupported, false);
+  check(undefined, silent);
+  assert.throws(() => check("https://evil.example.com", silent), OAuthError);
 });
