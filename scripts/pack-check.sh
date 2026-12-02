@@ -2,9 +2,10 @@
 # SPDX-FileCopyrightText: 2026 Sebastien Rousseau <sebastian.rousseau@gmail.com>
 # SPDX-License-Identifier: Apache-2.0
 #
-# pack-check installs the tarball `npm publish` would upload into a scratch
-# consumer project, then imports it under Node.js and type-checks a file
-# against its declarations. It catches a package that only works from the
+# pack-check unpacks the tarball `npm publish` would upload into a scratch
+# consumer project's node_modules, as npm install would (the package has
+# no dependencies, so nothing else is fetched), then imports it under
+# Node.js and type-checks a file against its declarations. It catches a package that only works from the
 # repository: Node.js will not strip types under node_modules, so the
 # published entry point must be built JavaScript.
 set -euo pipefail
@@ -18,7 +19,9 @@ tarball="${work}/$(tail -n 1 "${work}/name")"
 mkdir -p "${work}/consumer"
 cd "${work}/consumer"
 printf '{"name":"consumer","private":true,"type":"module"}\n' > package.json
-npm install --silent --ignore-scripts --no-audit --no-fund "${tarball}"
+mkdir -p node_modules/@passmcp/sdk
+tar -xzf "${tarball}" -C node_modules/@passmcp/sdk --strip-components=1
+node -e 'const d=require("./node_modules/@passmcp/sdk/package.json");if(Object.keys(d.dependencies??{}).length)throw new Error("pack-check assumes a package without dependencies")'
 
 node --input-type=module -e '
 import * as sdk from "@passmcp/sdk";
