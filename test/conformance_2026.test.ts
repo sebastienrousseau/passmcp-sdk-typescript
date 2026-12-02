@@ -100,6 +100,31 @@ test("every stateless result carries resultType complete and serverInfo", async 
   }
 });
 
+test("discover, resources/read and lists carry cache hints, defaulting to 0/private", async () => {
+  const srv = buildServer();
+  for (const [method, params] of [
+    ["server/discover", {}],
+    ["tools/list", {}],
+    ["resources/list", {}],
+    ["resources/templates/list", {}],
+    ["prompts/list", {}],
+    ["resources/read", { uri: "docs://readme" }],
+  ] as const) {
+    const resp = await call(srv, method, { ...params, _meta: STATELESS_META });
+    assert.equal(resp?.result?.ttlMs, 0, method);
+    assert.equal(resp?.result?.cacheScope, "private", method);
+  }
+  const hinted = new McpServer({
+    name: "hinted",
+    version: "1",
+    cacheHints: new CacheHints(60_000, "public"),
+  });
+  hinted.registerResource({ uri: "docs://a", name: "a" }, () => "a");
+  const read = await call(hinted, "resources/read", { uri: "docs://a", _meta: STATELESS_META });
+  assert.equal(read?.result?.ttlMs, 60_000);
+  assert.equal(read?.result?.cacheScope, "public");
+});
+
 function post(headers: Record<string, string>, body: unknown): Request {
   return new Request(ENDPOINT, { method: "POST", headers, body: JSON.stringify(body) });
 }

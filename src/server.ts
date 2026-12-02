@@ -102,6 +102,8 @@ function validatePromptArguments(prompt: Prompt, rawArgs: unknown): Record<strin
   return args;
 }
 
+const NO_CACHE = new CacheHints(0, "private");
+
 export interface HandleRequestOptions {
   // stateless marks a request whose transport already declared 2026-07-28
   // (the Streamable HTTP MCP-Protocol-Version header), so it is held to the
@@ -189,9 +191,12 @@ export class McpServer {
     return caps;
   }
 
+  // withListMeta adds the SEP-2549 cache hints 2026-07-28 requires on list
+  // results, server/discover and resources/read. Without configured hints the
+  // server states "do not cache" (ttlMs 0, private) rather than nothing.
   private withListMeta(payload: Record<string, unknown>): Record<string, unknown> {
-    if (this.cacheHints !== undefined && this.revision === REVISION_2026_07_28) {
-      return this.cacheHints.applyToList(payload);
+    if (this.revision === REVISION_2026_07_28) {
+      return (this.cacheHints ?? NO_CACHE).applyToList(payload);
     }
     return payload;
   }
@@ -238,7 +243,7 @@ export class McpServer {
     if (this.instructions) {
       res.instructions = this.instructions;
     }
-    return res;
+    return this.withListMeta(res);
   }
 
   private async handleToolsCall(params: Record<string, unknown>): Promise<Record<string, unknown>> {
@@ -277,10 +282,8 @@ export class McpServer {
         this.revision === REVISION_2026_07_28 ? INVALID_PARAMS : LEGACY_RESOURCE_NOT_FOUND;
       throw new JsonRpcError(code, `Resource not found: ${uri}`, { uri });
     }
-    return formatResourceOutput(
-      uri,
-      entry.resource.mimeType ?? "text/plain",
-      await entry.handler(uri),
+    return this.withListMeta(
+      formatResourceOutput(uri, entry.resource.mimeType ?? "text/plain", await entry.handler(uri)),
     );
   }
 

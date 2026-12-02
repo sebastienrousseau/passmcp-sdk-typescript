@@ -76,11 +76,12 @@ export class CacheHints {
   }
 
   applyToList(payload: Record<string, unknown>): Record<string, unknown> {
+    const meta = isRecord(payload._meta) ? payload._meta : {};
     return {
       ...payload,
       ttlMs: this.ttlMs,
       cacheScope: this.cacheScope,
-      _meta: this.toMeta(),
+      _meta: { ...meta, ...this.toMeta() },
     };
   }
 }
