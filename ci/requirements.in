@@ -1,0 +1,8 @@
+# SPDX-FileCopyrightText: 2026 Sebastien Rousseau <sebastian.rousseau@gmail.com>
+# SPDX-License-Identifier: Apache-2.0
+#
+# The Python tool CI installs: reuse, for `make reuse`. CI installs the
+# compiled requirements.txt with --require-hashes so no unpinned package
+# resolves. Regenerate it with:
+#   uv pip compile --generate-hashes --python-version 3.12 ci/requirements.in -o ci/requirements.txt
+reuse[charset-normalizer]==6.3.0

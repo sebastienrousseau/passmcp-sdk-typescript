@@ -13,6 +13,14 @@ import {
   type JsonRpcResponse,
 } from "./types.ts";
 
+/**
+ * Serves an MCP server over newline-delimited JSON-RPC (the stdio transport): one message per
+ * line in, one response per line out, notifications unanswered, blank lines skipped. Resolves
+ * when the input ends.
+ * @param server - the server
+ * @param input - where requests arrive; default `process.stdin`
+ * @param output - where responses go; default `process.stdout`
+ */
 export async function serveStdio(
   server: McpServer,
   input: Readable = process.stdin,
@@ -41,11 +49,19 @@ export async function serveStdio(
   }
 }
 
+/**
+ * How {@link StdioTransport.spawn} starts the server process: its environment and working
+ * directory.
+ */
 export interface StdioSpawnOptions {
   readonly env?: NodeJS.ProcessEnv;
   readonly cwd?: string;
 }
 
+/**
+ * The client side of the stdio transport: writes one request per line and reads the response
+ * line for each request with an id. Requests are answered in order; send them one at a time.
+ */
 export class StdioTransport {
   private readonly writer: Writable;
   private readonly rl: ReadlineInterface;
@@ -58,6 +74,11 @@ export class StdioTransport {
   private readonly serverTask?: Promise<void>;
   private closed = false;
 
+  /**
+   * @param writer - the stream requests are written to
+   * @param reader - the stream responses are read from
+   * @param options - a spawned child or an in-process server task to wait for on close
+   */
   constructor(
     writer: Writable,
     reader: Readable,
@@ -83,10 +104,19 @@ export class StdioTransport {
     });
   }
 
+  /**
+   * @param writer - the stream requests are written to
+   * @param reader - the stream responses are read from
+   * @returns a transport over the two streams
+   */
   static fromStreams(writer: Writable, reader: Readable): StdioTransport {
     return new StdioTransport(writer, reader);
   }
 
+  /**
+   * Runs `server` in this process over in-memory pipes, for tests.
+   * @returns the transport
+   */
   static fromInMemoryServer(server: McpServer): StdioTransport {
     const clientToServer = new PassThrough();
     const serverToClient = new PassThrough();
@@ -96,6 +126,14 @@ export class StdioTransport {
     return new StdioTransport(clientToServer, serverToClient, { serverTask: task });
   }
 
+  /**
+   * Starts a server process and talks to it over its stdin and stdout.
+   * @param command - the executable
+   * @param args - its arguments
+   * @param options - environment and working directory
+   * @returns the transport
+   * @throws Error when the command is empty or the pipes cannot be opened
+   */
   static spawn(
     command: string,
     args: readonly string[] = [],
@@ -128,6 +166,13 @@ export class StdioTransport {
     });
   }
 
+  /**
+   * Sends one message.
+   * @param request - the JSON-RPC request or notification
+   * @returns the response, or null for a notification
+   * @throws {@link JsonRpcError} -32603 when the transport is closed, the stream ends, or a
+   * line is not a JSON object
+   */
   readonly send = async (request: JsonRpcRequest): Promise<JsonRpcResponse | null> => {
     if (this.closed) {
       throw new JsonRpcError(INTERNAL_ERROR, "StdioTransport is closed");
@@ -158,6 +203,10 @@ export class StdioTransport {
     return decoded as unknown as JsonRpcResponse;
   };
 
+  /**
+   * Ends the request stream and waits for an in-process server to finish, or for a spawned
+   * process to exit (sending SIGTERM after 1.5 s).
+   */
   async close(): Promise<void> {
     this.closed = true;
     this.writer.end();

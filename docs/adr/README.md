@@ -6,3 +6,4 @@
 | # | Decision | Status |
 |---|---|---|
 | [0001](0001-sdk-architecture-and-conformance-contract.md) | Initial TypeScript SDK architecture, capability-gated dispatch, and offline attestation verification | Accepted |
+| [0002](0002-approved-development-and-ci-dependencies.md) | Approved development and CI dependencies: fast-check, attest-build-provenance | Accepted |

@@ -36,6 +36,12 @@ import {
   verifyS256,
 } from "@passmcp/sdk";
 
+// The per-request metadata every 2026-07-28 request carries.
+const STATELESS_META = {
+  "io.modelcontextprotocol/protocolVersion": REVISION_2026_07_28,
+  "io.modelcontextprotocol/clientCapabilities": {},
+};
+
 const STDIO_SERVER_PATH = resolve(import.meta.dirname, "..", "examples", "stdio-server.mjs");
 
 test("serveStdio handles notifications silently and recovers from malformed JSON lines", async () => {
@@ -52,6 +58,14 @@ test("serveStdio handles notifications silently and recovers from malformed JSON
   input.write('{"jsonrpc":"2.0","method":"notifications/initialized"}\n');
   input.write("{truncated-json\n");
   input.write("   \n");
+  input.write(
+    `${JSON.stringify({
+      jsonrpc: "2.0",
+      id: 6,
+      method: "initialize",
+      params: { protocolVersion: REVISION_2025_11_25, capabilities: {} },
+    })}\n`,
+  );
   input.write('{"jsonrpc":"2.0","id":7,"method":"ping"}\n');
   input.end();
   await loopPromise;
@@ -60,10 +74,10 @@ test("serveStdio handles notifications silently and recovers from malformed JSON
     .join("")
     .split("\n")
     .filter((line) => line.trim() !== "");
-  assert.equal(lines.length, 2);
+  assert.equal(lines.length, 3);
   const errFrame = JSON.parse(lines[0]) as { error: { code: number } };
   assert.equal(errFrame.error.code, PARSE_ERROR);
-  const pingFrame = JSON.parse(lines[1]) as { id: number; result: Record<string, unknown> };
+  const pingFrame = JSON.parse(lines[2]) as { id: number; result: Record<string, unknown> };
   assert.equal(pingFrame.id, 7);
   assert.deepEqual(pingFrame.result, {});
 });
@@ -75,19 +89,19 @@ test("StdioTransport connects in-memory and spawns examples/stdio-server.mjs", a
     transportKind: "stdio",
   });
   const disc = await memClient.discover();
-  assert.equal(disc.resultType, "discover");
-  assert.deepEqual(await memClient.callTool("status"), {
-    content: [{ type: "text", text: "ready" }],
-  });
+  assert.equal(disc.resultType, "complete");
+  assert.deepEqual((await memClient.callTool("status")).content, [
+    { type: "text", text: "ready" },
+  ]);
   await memClient.close();
 
   const childClient = McpClient.fromStdio({
     command: process.execPath,
-    args: [STDIO_SERVER_PATH],
+    args: ["--conditions=source", STDIO_SERVER_PATH],
   });
   try {
     const childDisc = await childClient.discover();
-    assert.equal(childDisc.resultType, "discover");
+    assert.equal(childDisc.resultType, "complete");
     assert.deepEqual(childDisc.supportedVersions, [...SUPPORTED_REVISIONS]);
     const meta = childDisc._meta as Record<string, unknown>;
     assert.deepEqual(meta[META_SERVER_INFO], {
@@ -144,7 +158,12 @@ function buildValidatedServer(): McpServer {
 
 test("validates tool inputSchema, structuredContent, prompt arguments, and CacheHints", async () => {
   const srv = buildValidatedServer();
-  const listResp = await srv.handleRequest({ jsonrpc: "2.0", id: 1, method: "tools/list" });
+  const listResp = await srv.handleRequest({
+    jsonrpc: "2.0",
+    id: 1,
+    method: "tools/list",
+    params: { _meta: STATELESS_META },
+  });
   assert.equal(listResp?.result?.ttlMs, 120_000);
   assert.equal(listResp?.result?.cacheScope, "private");
 
@@ -157,7 +176,7 @@ test("validates tool inputSchema, structuredContent, prompt arguments, and Cache
       jsonrpc: "2.0",
       id: 2,
       method: "tools/call",
-      params: { name: "compute", arguments: badArgs },
+      params: { name: "compute", arguments: badArgs, _meta: STATELESS_META },
     });
     assert.equal(resp?.error?.code, INVALID_PARAMS);
   }
@@ -166,7 +185,7 @@ test("validates tool inputSchema, structuredContent, prompt arguments, and Cache
     jsonrpc: "2.0",
     id: 5,
     method: "tools/call",
-    params: { name: "compute", arguments: { count: 4, label: "ok" } },
+    params: { name: "compute", arguments: { count: 4, label: "ok" }, _meta: STATELESS_META },
   });
   assert.deepEqual(validCall?.result?.structuredContent, { doubled: 8 });
 
@@ -174,7 +193,7 @@ test("validates tool inputSchema, structuredContent, prompt arguments, and Cache
     jsonrpc: "2.0",
     id: 6,
     method: "prompts/get",
-    params: { name: "greet", arguments: {} },
+    params: { name: "greet", arguments: {}, _meta: STATELESS_META },
   });
   assert.equal(missingPromptArg?.error?.code, INVALID_PARAMS);
 
@@ -266,8 +285,17 @@ test("StreamableHttpHandler enforces 2026-07-28 -32020 header mismatch and 404 u
   const unknownMethod = await handler.fetch(
     new Request("https://mcp.example.com/mcp", {
       method: "POST",
-      headers: { Authorization: "Bearer good-token" },
-      body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "prompts/list" }),
+      headers: {
+        Authorization: "Bearer good-token",
+        "MCP-Protocol-Version": REVISION_2026_07_28,
+        "MCP-Method": "prompts/list",
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 2,
+        method: "prompts/list",
+        params: { _meta: STATELESS_META },
+      }),
     }),
   );
   assert.equal(unknownMethod.status, 404);
@@ -296,6 +324,7 @@ test("StreamableHttpHandler issues and enforces Mcp-Session-Id in stateful mode"
   const missingSession = await handler.fetch(
     new Request("https://mcp.example.com/mcp", {
       method: "POST",
+      headers: { "MCP-Protocol-Version": REVISION_2025_11_25 },
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" }),
     }),
   );
@@ -310,7 +339,10 @@ test("StreamableHttpHandler issues and enforces Mcp-Session-Id in stateful mode"
   const bogusSession = await handler.fetch(
     new Request("https://mcp.example.com/mcp", {
       method: "POST",
-      headers: { "Mcp-Session-Id": "unknown-session" },
+      headers: {
+        "Mcp-Session-Id": "unknown-session",
+        "MCP-Protocol-Version": REVISION_2025_11_25,
+      },
       body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "ping" }),
     }),
   );
@@ -345,6 +377,23 @@ test("computes and verifies RFC 7636 S256 PKCE challenges and Bearer challenges"
   assert.equal(parsed.error, "invalid_token");
   assert.equal(parsed.errorDescription, "Token expired");
   assert.throws(() => parseBearerChallenge('Basic realm="x"'), OAuthError);
+
+  // RFC 9110 quoted-string: a quoted-pair (\" or \\) is part of the value.
+  const quoted = parseBearerChallenge(
+    'Bearer error="invalid_token", error_description="the \\"aud\\" claim \\\\ is wrong", scope="s"',
+  );
+  assert.equal(quoted.errorDescription, 'the "aud" claim \\ is wrong');
+  assert.equal(quoted.scope, "s");
+});
+
+test("parseBearerChallenge reads a hostile header in linear time", () => {
+  // A long run of token characters with no '=' made the old regex scan
+  // quadratic (about 2 s at 20 000 characters).
+  for (const tail of ["-".repeat(50_000), `k="${"a".repeat(50_000)}`, " ".repeat(50_000)]) {
+    const start = performance.now();
+    parseBearerChallenge(`Bearer ${tail}`);
+    assert.ok(performance.now() - start < 250, `took ${performance.now() - start} ms`);
+  }
 });
 
 test("derives and validates RFC 9728 Protected Resource Metadata", () => {

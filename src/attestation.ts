@@ -2,25 +2,63 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { createHash } from "node:crypto";
+import type {
+  Counts,
+  Evaluation,
+  Score,
+  ServerIdentity,
+  Subject,
+  Target,
+  Verdict,
+} from "./attestation_types.ts";
 import { isRecord } from "./types.ts";
 
+export type {
+  Basis,
+  Counts,
+  Evaluation,
+  Instrument,
+  Score,
+  ServerIdentity,
+  Subject,
+  Target,
+  Verdict,
+} from "./attestation_types.ts";
+
+/** The in-toto `_type` every passmcp attestation carries. */
 export const STATEMENT_TYPE = "https://in-toto.io/Statement/v1";
+/** The `predicateType` of a passmcp MCP evaluation. */
 export const PREDICATE_TYPE = "https://satellion.com/attestation/mcp-evaluation/v1";
+/**
+ * The `subjectKind` of a passmcp evaluation: the subject digest covers the target descriptor
+ * (see {@link targetDescriptor}).
+ */
 export const SUBJECT_KIND_DESCRIPTOR = "mcp-target-descriptor";
 
 const VALID_TRANSPORTS = new Set(["http", "stdio"]);
 const VALID_STATUSES = new Set(["pass", "warn", "fail", "skip", "info"]);
 
+/**
+ * Thrown by {@link parseStatement} when the bytes are not a well-formed, self-consistent
+ * passmcp statement. The message lists every problem found.
+ */
 export class AttestationError extends Error {
+  /** @param message - what is wrong with the statement */
   constructor(message: string) {
     super(message);
     this.name = "AttestationError";
   }
 }
 
+/**
+ * Thrown by {@link Statement.verdictFor} when the statement holds no verdict for the requested
+ * check.
+ */
 export class NoSuchCheckError extends Error {
+  /** The check id that was asked for. */
   readonly checkId: string;
 
+  /** @param checkId - the check id that was asked for */
   constructor(checkId: string) {
     super(`attestation: the statement carries no verdict for that check: ${checkId}`);
     this.name = "NoSuchCheckError";
@@ -28,77 +66,22 @@ export class NoSuchCheckError extends Error {
   }
 }
 
-export interface Subject {
-  readonly name: string;
-  readonly digest: Readonly<Record<string, string>>;
-}
-
-export interface ServerIdentity {
-  readonly name: string;
-  readonly version: string;
-  readonly protocolVersion: string;
-}
-
-export interface Target {
-  readonly transport: string;
-  readonly endpoint: string;
-  readonly server?: ServerIdentity;
-}
-
-export interface Basis {
-  readonly specRevision: string;
-  readonly rubric: string;
-  readonly checkInventory: string;
-}
-
-export interface Instrument {
-  readonly name: string;
-  readonly version: string;
-  readonly reportSchemaVersion: number;
-}
-
-export interface Verdict {
-  readonly id: string;
-  readonly phase: string;
-  readonly status: string;
-  readonly severity: string;
-  readonly evidence: readonly string[];
-  readonly doc: string;
-}
-
-export interface Counts {
-  readonly pass: number;
-  readonly warn: number;
-  readonly fail: number;
-  readonly skip: number;
-  readonly info: number;
-}
-
-export interface Score {
-  readonly total: number;
-  readonly grade: string;
-  readonly categoriesAssessed: number;
-  readonly categoriesTotal: number;
-}
-
-export interface Evaluation {
-  readonly subjectKind: string;
-  readonly target: Target;
-  readonly judgedAgainst: Basis;
-  readonly instrument: Instrument;
-  readonly ranAt: string;
-  readonly took: string;
-  readonly verdicts: readonly Verdict[];
-  readonly counts: Counts;
-  readonly score?: Score;
-  readonly blocked: string;
-  readonly traceId: string;
-}
-
+/**
+ * The bytes a passmcp subject digest covers: `transport + "\n" + endpoint.trim()` in UTF-8.
+ * @param transport - `http` or `stdio`
+ * @param endpoint - the URL or command evaluated
+ * @returns the descriptor bytes
+ */
 export function targetDescriptor(transport: string, endpoint: string): Buffer {
   return Buffer.from(`${transport}\n${endpoint.trim()}`, "utf8");
 }
 
+/**
+ * Builds the subject a statement about this target should carry.
+ * @param transport - `http` or `stdio`
+ * @param endpoint - the URL or command evaluated
+ * @returns the subject, named by the endpoint, with the SHA-256 of {@link targetDescriptor}
+ */
 export function subjectFor(transport: string, endpoint: string): Subject {
   const sha256 = createHash("sha256")
     .update(targetDescriptor(transport, endpoint))
@@ -128,12 +111,26 @@ function checkDigestSet(
   return { found, mismatch };
 }
 
+/**
+ * A parsed and validated passmcp attestation. Build one with {@link parseStatement}; the
+ * constructor does not validate.
+ */
 export class Statement {
+  /** The in-toto `_type`. */
   readonly type: string;
+  /** The statement's subjects; a valid one has exactly one. */
   readonly subject: readonly Subject[];
+  /** The `predicateType`. */
   readonly predicateType: string;
+  /** The evaluation. */
   readonly predicate: Evaluation;
 
+  /**
+   * @param type - the in-toto `_type`
+   * @param subject - the subjects
+   * @param predicateType - the predicate type
+   * @param predicate - the evaluation
+   */
   constructor(
     type: string,
     subject: readonly Subject[],
@@ -146,14 +143,23 @@ export class Statement {
     this.predicate = predicate;
   }
 
+  /** @returns the score total, or undefined when the evaluation was not scored. */
   get scoreTotal(): number | undefined {
     return this.predicate.score?.total;
   }
 
+  /** @returns the grade, or undefined when the evaluation was not scored. */
   get scoreGrade(): string | undefined {
     return this.predicate.score?.grade;
   }
 
+  /**
+   * Checks the statement is about this target, offline: its single subject must carry a SHA-256
+   * or SHA-512 digest, and every one it carries must match the target descriptor.
+   * @param transport - `http` or `stdio`
+   * @param endpoint - the URL or command
+   * @returns true when the statement covers the target
+   */
   covers(transport: string, endpoint: string): boolean {
     if (this.subject.length !== 1) {
       return false;
@@ -165,6 +171,11 @@ export class Statement {
     return found && mismatch === "";
   }
 
+  /**
+   * @param checkId - a check id, for example `protocol.meta_required`
+   * @returns that check's verdict
+   * @throws {@link NoSuchCheckError} when the statement has none
+   */
   verdictFor(checkId: string): Verdict {
     for (const verdict of this.predicate.verdicts) {
       if (verdict.id === checkId) {
@@ -422,6 +433,15 @@ function validateVerdicts(pred: Evaluation, problems: string[]): void {
   }
 }
 
+/**
+ * Parses and validates a passmcp in-toto statement without network access: the types, one
+ * subject whose digest covers the target it names, a known transport and subject kind, an
+ * identified instrument, a run time, verdicts with known statuses, and counts that agree with
+ * them.
+ * @param raw - the statement JSON, as text or UTF-8 bytes
+ * @returns the statement
+ * @throws {@link AttestationError} listing every problem found
+ */
 export function parseStatement(raw: string | Uint8Array): Statement {
   let text: string;
   if (typeof raw === "string") {

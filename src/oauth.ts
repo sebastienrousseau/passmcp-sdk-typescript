@@ -5,15 +5,23 @@ import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { isRecord } from "./types.ts";
 
 const PKCE_UNRESERVED_RE = /^[A-Za-z0-9\-._~]{43,128}$/;
-const AUTH_PARAM_RE = /([A-Za-z0-9_-]+)\s*=\s*(?:"([^"]*)"|([^\s,]+))/g;
 
+/**
+ * Thrown by the OAuth helpers when an input breaks OAuth 2.1, PKCE (RFC 7636), RFC 6750, RFC
+ * 8414, RFC 9207 or RFC 9728.
+ */
 export class OAuthError extends Error {
+  /** @param message - which rule the input breaks */
   constructor(message: string) {
     super(message);
     this.name = "OAuthError";
   }
 }
 
+/**
+ * The parameters of a `WWW-Authenticate: Bearer` challenge an MCP server sends; absent ones are
+ * empty strings.
+ */
 export interface BearerChallenge {
   readonly resourceMetadata: string;
   readonly scope: string;
@@ -21,6 +29,7 @@ export interface BearerChallenge {
   readonly errorDescription: string;
 }
 
+/** RFC 9728 Protected Resource Metadata, validated by {@link validateProtectedResourceMetadata}. */
 export interface ProtectedResourceMetadata {
   readonly resource: string;
   readonly authorizationServers: readonly string[];
@@ -28,6 +37,10 @@ export interface ProtectedResourceMetadata {
   readonly bearerMethodsSupported: readonly string[];
 }
 
+/**
+ * RFC 8414 Authorization Server Metadata, validated by {@link
+ * validateAuthorizationServerMetadata}. Optional members are empty when absent.
+ */
 export interface AuthorizationServerMetadata {
   readonly issuer: string;
   readonly authorizationEndpoint: string;
@@ -35,8 +48,15 @@ export interface AuthorizationServerMetadata {
   readonly codeChallengeMethodsSupported: readonly string[];
   readonly registrationEndpoint: string;
   readonly scopesSupported: readonly string[];
+  readonly authorizationResponseIssParameterSupported: boolean;
 }
 
+/**
+ * Generates a PKCE `code_verifier` (RFC 7636) from 96 random bytes.
+ * @param length - 43 to 128 characters; default 64
+ * @returns the verifier
+ * @throws {@link OAuthError} for a length outside 43..128
+ */
 export function generatePkceVerifier(length = 64): string {
   if (typeof length !== "number" || !Number.isInteger(length) || length < 43 || length > 128) {
     throw new OAuthError("PKCE code_verifier length must be an integer between 43 and 128");
@@ -44,6 +64,11 @@ export function generatePkceVerifier(length = 64): string {
   return randomBytes(96).toString("base64url").slice(0, length);
 }
 
+/**
+ * @param verifier - a `code_verifier` of 43..128 unreserved characters
+ * @returns its S256 `code_challenge`: base64url(SHA-256(verifier))
+ * @throws {@link OAuthError} for a malformed verifier
+ */
 export function computeS256Challenge(verifier: string): string {
   if (typeof verifier !== "string" || !PKCE_UNRESERVED_RE.test(verifier)) {
     throw new OAuthError("PKCE code_verifier must be 43..128 RFC 7636 unreserved characters");
@@ -51,6 +76,10 @@ export function computeS256Challenge(verifier: string): string {
   return createHash("sha256").update(verifier, "ascii").digest("base64url");
 }
 
+/**
+ * Checks a verifier against an S256 challenge in constant time.
+ * @returns true when they match; false for a malformed verifier or an empty challenge
+ */
 export function verifyS256(verifier: string, challenge: string): boolean {
   if (typeof challenge !== "string" || challenge.trim() === "") {
     return false;
@@ -70,6 +99,7 @@ function escapeQuoted(value: string): string {
   return value.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
 }
 
+/** The parameters {@link buildBearerChallenge} writes; empty ones are left out. */
 export interface BearerChallengeInit {
   readonly resourceMetadata?: string;
   readonly scope?: string;
@@ -77,6 +107,11 @@ export interface BearerChallengeInit {
   readonly errorDescription?: string;
 }
 
+/**
+ * Builds a `WWW-Authenticate` value: `Bearer` followed by the quoted, escaped parameters that
+ * are set, in the order resource_metadata, scope, error, error_description.
+ * @returns the header value
+ */
 export function buildBearerChallenge(init?: BearerChallengeInit): string {
   const pairs: Array<[string, string | undefined]> = [
     ["resource_metadata", init?.resourceMetadata],
@@ -93,16 +128,75 @@ export function buildBearerChallenge(init?: BearerChallengeInit): string {
   return parts.length === 0 ? "Bearer" : `Bearer ${parts.join(", ")}`;
 }
 
+// The auth-params of a challenge are read in one left-to-right pass, so a
+// hostile header costs time linear in its length. A value is a token or an
+// RFC 9110 quoted-string, whose quoted-pairs (a backslash and the character
+// it escapes) are unescaped; an unterminated quote is read as a token.
+interface Cursor {
+  readonly s: string;
+  i: number;
+}
+
+const TOKEN_CHAR = /[A-Za-z0-9_-]/;
+const SPACE = /\s/;
+const SEPARATOR = /[\s,]/;
+const VALUE_CHAR = /[^\s,]/;
+
+function takeWhile(c: Cursor, re: RegExp): string {
+  const start = c.i;
+  while (c.i < c.s.length && re.test(c.s[c.i])) {
+    c.i += 1;
+  }
+  return c.s.slice(start, c.i);
+}
+
+function takeQuoted(c: Cursor): string | null {
+  let out = "";
+  for (let i = c.i + 1; i < c.s.length; i += 1) {
+    const ch = c.s[i];
+    if (ch === '"') {
+      c.i = i + 1;
+      return out;
+    }
+    if (ch === "\\" && i + 1 < c.s.length) {
+      i += 1;
+    }
+    out += c.s[i];
+  }
+  return null;
+}
+
+function takeValue(c: Cursor): string {
+  const quoted = c.s[c.i] === '"' ? takeQuoted(c) : null;
+  return quoted ?? takeWhile(c, VALUE_CHAR);
+}
+
 function extractAuthParams(afterScheme: string): Record<string, string> {
   const parsed: Record<string, string> = {};
-  for (const match of afterScheme.trim().matchAll(AUTH_PARAM_RE)) {
-    const key = match[1].toLowerCase();
-    const val = match[2] !== undefined ? match[2] : match[3];
-    parsed[key] = val !== undefined ? val : "";
+  const c: Cursor = { s: afterScheme.trim(), i: 0 };
+  while (c.i < c.s.length) {
+    takeWhile(c, SEPARATOR);
+    const key = takeWhile(c, TOKEN_CHAR);
+    takeWhile(c, SPACE);
+    if (key === "" || c.s[c.i] !== "=") {
+      // Skip a character that can start neither a key nor a separator.
+      c.i += key === "" && c.i < c.s.length ? 1 : 0;
+      continue;
+    }
+    c.i += 1;
+    takeWhile(c, SPACE);
+    parsed[key.toLowerCase()] = takeValue(c);
   }
   return parsed;
 }
 
+/**
+ * Reads a `WWW-Authenticate: Bearer` challenge in one linear pass. Parameter names are
+ * case-insensitive; quoted values are unescaped; unknown parameters are ignored.
+ * @param headerValue - the header value
+ * @returns the challenge parameters
+ * @throws {@link OAuthError} when the scheme is not Bearer
+ */
 export function parseBearerChallenge(headerValue: string): BearerChallenge {
   const trimmed = headerValue.trim();
   if (!trimmed.toLowerCase().startsWith("bearer")) {
@@ -144,6 +238,13 @@ function parseHttpsUrl(raw: string, label: string, allowLoopbackHttp = false): U
   return parsed;
 }
 
+/**
+ * The RFC 9728 well-known URLs to try for a resource, in order: the path-specific one, then the
+ * root one (only the root one for a URL without a path).
+ * @param resourceUrl - the MCP endpoint; https, or http on a loopback host
+ * @returns the candidate metadata URLs
+ * @throws {@link OAuthError} for a non-https URL or one with a query or fragment
+ */
 export function protectedResourceMetadataUrls(resourceUrl: string): readonly string[] {
   const parsed = parseHttpsUrl(resourceUrl, "resource URL", true);
   const cleanPath = parsed.pathname.replace(/\/+$/, "");
@@ -154,10 +255,17 @@ export function protectedResourceMetadataUrls(resourceUrl: string): readonly str
   return [`${parsed.origin}/.well-known/oauth-protected-resource${cleanPath}`, rootUrl];
 }
 
+/** @returns the first of {@link protectedResourceMetadataUrls}. */
 export function protectedResourceMetadataUrl(resourceUrl: string): string {
   return protectedResourceMetadataUrls(resourceUrl)[0];
 }
 
+/**
+ * The RFC 8414 well-known URL for an issuer, with the issuer's path appended.
+ * @param issuerUrl - the https issuer identifier
+ * @returns the metadata URL
+ * @throws {@link OAuthError} for a non-https issuer or one with a query or fragment
+ */
 export function authorizationServerMetadataUrl(issuerUrl: string): string {
   const parsed = parseHttpsUrl(issuerUrl, "issuer URL");
   const cleanPath = parsed.pathname.replace(/\/+$/, "");
@@ -206,6 +314,15 @@ function canonicalResource(url: string): string {
   return `${parsed.origin}${cleanPath}`;
 }
 
+/**
+ * Validates RFC 9728 metadata: its `resource` must name the expected resource (scheme, host,
+ * port and path, trailing slashes ignored) and it must list at least one https authorization
+ * server.
+ * @param raw - the document as JSON text, UTF-8 bytes or an object
+ * @param expectedResource - the resource the client is accessing
+ * @returns the metadata
+ * @throws {@link OAuthError} when the document breaks a rule
+ */
 export function validateProtectedResourceMetadata(
   raw: string | Uint8Array | Record<string, unknown>,
   expectedResource: string,
@@ -247,16 +364,25 @@ function requireNonEmptyEndpoint(
   return val;
 }
 
+/**
+ * Validates RFC 8414 metadata for OAuth 2.1: an issuer identical to the expected one (exact
+ * string comparison), https authorization and token endpoints, and `S256` among the code
+ * challenge methods.
+ * @param raw - the document as JSON text, UTF-8 bytes or an object
+ * @param expectedIssuer - the issuer the metadata was fetched for, if known
+ * @returns the metadata
+ * @throws {@link OAuthError} when the document breaks a rule
+ */
 export function validateAuthorizationServerMetadata(
   raw: string | Uint8Array | Record<string, unknown>,
   expectedIssuer?: string,
 ): AuthorizationServerMetadata {
   const doc = decodeMetadataObject(raw, "Authorization Server Metadata");
   const issuer = requireNonEmptyEndpoint(doc, "issuer", false);
-  if (
-    expectedIssuer !== undefined &&
-    issuer.replace(/\/+$/, "") !== expectedIssuer.replace(/\/+$/, "")
-  ) {
+  // RFC 8414 section 3.3: the issuer MUST be identical to the one the
+  // metadata was requested for. Exact comparison: no trailing-slash
+  // trimming, no case folding.
+  if (expectedIssuer !== undefined && issuer !== expectedIssuer) {
     throw new OAuthError(`Issuer mismatch: got "${issuer}", expected "${expectedIssuer}"`);
   }
   const authorizationEndpoint = requireNonEmptyEndpoint(doc, "authorization_endpoint", true);
@@ -269,6 +395,10 @@ export function validateAuthorizationServerMetadata(
   if (reg !== undefined && typeof reg !== "string") {
     throw new OAuthError("registration_endpoint must be a string");
   }
+  const issSupported = doc.authorization_response_iss_parameter_supported;
+  if (issSupported !== undefined && typeof issSupported !== "boolean") {
+    throw new OAuthError("authorization_response_iss_parameter_supported must be a boolean");
+  }
   return {
     issuer,
     authorizationEndpoint,
@@ -276,5 +406,34 @@ export function validateAuthorizationServerMetadata(
     codeChallengeMethodsSupported: methods,
     registrationEndpoint: reg ?? "",
     scopesSupported: readStringList(doc, "scopes_supported"),
+    authorizationResponseIssParameterSupported: issSupported === true,
   };
+}
+
+/**
+ * Applies RFC 9207 to the `iss` parameter of an authorization response. A present `iss` must
+ * equal the issuer of the authorization server the request was sent to, by exact string
+ * comparison (no trailing-slash trimming, no case folding); a missing one is refused when that
+ * server advertised `authorization_response_iss_parameter_supported`.
+ * @param iss - the response's `iss`, or null/undefined when absent
+ * @param metadata - the authorization server's validated metadata
+ * @throws {@link OAuthError} on a mismatch or a missing advertised `iss`
+ */
+export function validateAuthorizationResponseIssuer(
+  iss: string | null | undefined,
+  metadata: AuthorizationServerMetadata,
+): void {
+  if (iss === undefined || iss === null) {
+    if (metadata.authorizationResponseIssParameterSupported) {
+      throw new OAuthError(
+        "Authorization response is missing 'iss', which the authorization server advertises (RFC 9207)",
+      );
+    }
+    return;
+  }
+  if (iss !== metadata.issuer) {
+    throw new OAuthError(
+      `Authorization response issuer mismatch: got "${iss}", expected "${metadata.issuer}" (RFC 9207)`,
+    );
+  }
 }

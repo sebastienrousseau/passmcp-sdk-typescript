@@ -28,6 +28,12 @@ import {
   targetDescriptor,
 } from "@passmcp/sdk";
 
+// The per-request metadata every 2026-07-28 request carries.
+const STATELESS_META = {
+  "io.modelcontextprotocol/protocolVersion": REVISION_2026_07_28,
+  "io.modelcontextprotocol/clientCapabilities": {},
+};
+
 const FIXTURE_PATH = resolve(import.meta.dirname, "..", "testdata", "statement.json");
 
 function loadFixtureDoc(): Record<string, unknown> {
@@ -197,7 +203,17 @@ test("omits undeclared capabilities and rejects undeclared RPCs with -32601", as
   const init = await srv.handleRequest({ jsonrpc: "2.0", id: 1, method: "initialize" });
   assert.deepEqual(init?.result?.capabilities, {});
 
-  const disc = await srv.handleRequest({ jsonrpc: "2.0", id: 2, method: "server/discover" });
+  const disc = await srv.handleRequest({
+    jsonrpc: "2.0",
+    id: 2,
+    method: "server/discover",
+    params: {
+      _meta: {
+        "io.modelcontextprotocol/protocolVersion": REVISION_2026_07_28,
+        "io.modelcontextprotocol/clientCapabilities": {},
+      },
+    },
+  });
   assert.deepEqual(disc?.result?.capabilities, {});
   assert.equal("tools" in (disc?.result ?? {}), false);
   assert.equal("resources" in (disc?.result ?? {}), false);
@@ -239,7 +255,7 @@ test("enforces SEP-2164 missing resource error shapes across revisions", async (
     jsonrpc: "2.0",
     id: 1,
     method: "resources/read",
-    params: { uri: "docs://readme" },
+    params: { uri: "docs://readme", _meta: STATELESS_META },
   });
   const contents = ok?.result?.contents as Array<{ text: string }>;
   assert.equal(contents[0].text, "hello");
@@ -248,7 +264,7 @@ test("enforces SEP-2164 missing resource error shapes across revisions", async (
     jsonrpc: "2.0",
     id: 2,
     method: "resources/read",
-    params: { uri: "docs://missing" },
+    params: { uri: "docs://missing", _meta: STATELESS_META },
   });
   assert.equal(missing?.error?.code, INVALID_PARAMS);
   assert.deepEqual(missing?.error?.data, { uri: "docs://missing" });
@@ -303,15 +319,21 @@ test("validates SEP-2549 CacheHints and emits _meta on list responses", async ()
     "resources/templates/list",
     "prompts/list",
   ]) {
-    const resp = await srv.handleRequest({ jsonrpc: "2.0", id: 1, method });
-    assert.deepEqual(resp?.result?._meta, { ttlMs: 0, cacheScope: "public" });
+    const resp = await srv.handleRequest({
+      jsonrpc: "2.0",
+      id: 1,
+      method,
+      params: { _meta: STATELESS_META },
+    });
+    const meta = resp?.result?._meta as Record<string, unknown>;
+    assert.deepEqual([meta.ttlMs, meta.cacheScope], [0, "public"], method);
   }
 
   const promptResp = await srv.handleRequest({
     jsonrpc: "2.0",
     id: 2,
     method: "prompts/get",
-    params: { name: "summarize", arguments: { topic: "SEP-2549" } },
+    params: { name: "summarize", arguments: { topic: "SEP-2549" }, _meta: STATELESS_META },
   });
   const messages = promptResp?.result?.messages as Array<{ content: { text: string } }>;
   assert.equal(messages[0].content.text, "Summarize SEP-2549");
@@ -335,11 +357,13 @@ test("enforces OriginGuard on handleHttp and node:http Streamable HTTP server", 
 
   const badHttp = await srv.handleHttp('{"jsonrpc":"2.0","id":1,"method":"ping"}', {
     origin: "https://passmcp-origin-probe.invalid",
+    protocolVersion: REVISION_2025_11_25,
   });
   assert.equal(badHttp.status, 403);
 
   const goodHttp = await srv.handleHttp('{"jsonrpc":"2.0","id":1,"method":"ping"}', {
     origin: "https://app.example.com:8443",
+    protocolVersion: REVISION_2025_11_25,
   });
   assert.equal(goodHttp.status, 200);
   assert.deepEqual(JSON.parse(goodHttp.body ?? "{}"), {
@@ -350,7 +374,7 @@ test("enforces OriginGuard on handleHttp and node:http Streamable HTTP server", 
 
   const notifHttp = await srv.handleHttp(
     '{"jsonrpc":"2.0","method":"notifications/initialized"}',
-    { origin: "https://app.example.com:8443" },
+    { origin: "https://app.example.com:8443", protocolVersion: REVISION_2025_11_25 },
   );
   assert.equal(notifHttp.status, 202);
   assert.equal(notifHttp.body, null);
@@ -365,15 +389,15 @@ test("enforces Policy readOnlyHint=true default and verified Statement gates", a
   srv.registerTool({ name: "drop_table", readOnlyHint: false }, () => "dropped");
 
   const client = McpClient.fromServer(srv);
-  assert.deepEqual(await client.callTool("status"), { content: [{ type: "text", text: "green" }] });
+  assert.deepEqual((await client.callTool("status")).content, [{ type: "text", text: "green" }]);
   await assert.rejects(() => client.callTool("drop_table"), PolicyViolationError);
 
   const mutClient = McpClient.fromServer(srv, {
     policy: new Policy({ allowMutations: true }),
   });
-  assert.deepEqual(await mutClient.callTool("drop_table"), {
-    content: [{ type: "text", text: "dropped" }],
-  });
+  assert.deepEqual((await mutClient.callTool("drop_table")).content, [
+    { type: "text", text: "dropped" },
+  ]);
 
   const st = parseStatement(readFileSync(join(FIXTURE_PATH), "utf8"));
   const strictClient = McpClient.fromServer(srv, {
@@ -400,8 +424,8 @@ test("enforces Policy readOnlyHint=true default and verified Statement gates", a
       requiredChecks: ["auth.unauthenticated_tools"],
     }),
   });
-  assert.deepEqual(await gatedClient.callTool("status"), {
-    content: [{ type: "text", text: "green" }],
-  });
+  assert.deepEqual((await gatedClient.callTool("status")).content, [
+    { type: "text", text: "green" },
+  ]);
   await assert.rejects(() => gatedClient.callTool("missing"), JsonRpcError);
 });

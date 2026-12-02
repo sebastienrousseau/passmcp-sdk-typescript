@@ -32,12 +32,11 @@ export {
   type TransportCallable,
   type TransportObject,
 } from "./client.ts";
+export { HttpClientTransport, type HttpTransportOptions } from "./http_client.ts";
 export {
   type BearerValidator,
   createFetchHandler,
   type FetchLike,
-  HttpClientTransport,
-  type HttpTransportOptions,
   StreamableHttpHandler,
   type StreamableHttpOptions,
 } from "./http_transport.ts";
@@ -54,6 +53,7 @@ export {
   parseBearerChallenge,
   protectedResourceMetadataUrl,
   protectedResourceMetadataUrls,
+  validateAuthorizationResponseIssuer,
   validateAuthorizationServerMetadata,
   validateProtectedResourceMetadata,
   verifyS256,
@@ -65,6 +65,7 @@ export {
   validateObjectSchema,
 } from "./schema.ts";
 export {
+  type HandleRequestOptions,
   McpServer,
   type McpServerOptions,
   OriginGuard,
@@ -89,6 +90,8 @@ export {
   type JsonRpcResponse,
   LEGACY_RESOURCE_NOT_FOUND,
   type McpRevision,
+  META_CLIENT_CAPABILITIES,
+  META_CLIENT_INFO,
   META_PROTOCOL_VERSION,
   META_SERVER_INFO,
   METHOD_NOT_FOUND,
@@ -107,6 +110,7 @@ export {
   type ToolAnnotations,
   type ToolCallOutput,
   type ToolContentItem,
+  UNSUPPORTED_PROTOCOL_VERSION,
 } from "./types.ts";
 
 export const SDK_VERSION = "0.0.10";

@@ -1,8 +1,34 @@
 // SPDX-FileCopyrightText: 2026 Sebastien Rousseau <sebastian.rousseau@gmail.com>
 // SPDX-License-Identifier: Apache-2.0
 
-import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import { CacheHints, type CacheHintsInit, type CacheScope, validateObjectSchema } from "./schema.ts";
+import type { Server } from "node:http";
+import {
+  assertToolName,
+  completeResult,
+  decodeJsonOrUndefined,
+  type EraHint,
+  httpEra,
+  isRemovedMethod,
+  isStatelessRequest,
+  metaRefusal,
+  rpcIdOf,
+} from "./conformance.ts";
+import { OriginGuard, type OriginGuardOptions, loopbackOriginOrAbsent } from "./origin.ts";
+import type {
+  HandleRequestOptions,
+  McpServerOptions,
+  PromptHandler,
+  ResourceHandler,
+  ToolHandler,
+} from "./server_types.ts";
+import { nodePostServer } from "./http_shared.ts";
+import {
+  CacheHints,
+  type CacheHintsInit,
+  type CacheScope,
+  validateObjectSchema,
+  validatePromptArguments,
+} from "./schema.ts";
 import {
   formatPromptOutput,
   formatResourceOutput,
@@ -19,10 +45,8 @@ import {
   METHOD_NOT_FOUND,
   PARSE_ERROR,
   type Prompt,
-  type PromptMessage,
   promptToWire,
   type Resource,
-  type ResourceContent,
   type ResourceTemplate,
   resourceToWire,
   REVISION_2026_07_28,
@@ -31,143 +55,56 @@ import {
   SUPPORTED_REVISIONS,
   templateToWire,
   type Tool,
-  type ToolCallOutput,
   toolToWire,
 } from "./types.ts";
 
-export { CacheHints, type CacheHintsInit, type CacheScope };
+export { CacheHints, type CacheHintsInit, type CacheScope, OriginGuard, type OriginGuardOptions };
+export type {
+  HandleRequestOptions,
+  McpServerOptions,
+  PromptHandler,
+  ResourceHandler,
+  ToolHandler,
+} from "./server_types.ts";
 
-export type ToolHandler = (
-  args: Record<string, unknown>,
-) =>
-  | Promise<ToolCallOutput | Record<string, unknown> | string>
-  | ToolCallOutput
-  | Record<string, unknown>
-  | string;
 
-export type ResourceHandler = (
-  uri: string,
-) =>
-  | Promise<ResourceContent | readonly ResourceContent[] | string>
-  | ResourceContent
-  | readonly ResourceContent[]
-  | string;
+const NO_CACHE = new CacheHints(0, "private");
 
-export type PromptHandler = (
-  args: Record<string, string>,
-) =>
-  | Promise<readonly PromptMessage[] | Record<string, unknown> | string>
-  | readonly PromptMessage[]
-  | Record<string, unknown>
-  | string;
 
-function normalizeOrigin(origin: string): string {
-  const trimmed = origin.trim();
-  if (trimmed === "" || trimmed.toLowerCase() === "null") {
-    throw new Error("Origin must be an explicit http(s) origin, not empty or 'null'");
-  }
-  let parsed: URL;
-  try {
-    parsed = new URL(trimmed);
-  } catch {
-    throw new Error(`Invalid HTTP Origin: ${origin}`);
-  }
-  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-    throw new Error(`Unsupported HTTP Origin protocol: ${origin}`);
-  }
-  if ((parsed.pathname !== "" && parsed.pathname !== "/") || parsed.search || parsed.hash) {
-    throw new Error(`Origin must not carry path, query, or hash: ${origin}`);
-  }
-  return parsed.origin;
-}
-
-export interface OriginGuardOptions {
-  readonly allowMissingOrigin?: boolean;
-}
-
-export class OriginGuard {
-  private readonly allowed: ReadonlySet<string>;
-  private readonly allowMissing: boolean;
-
-  constructor(allowedOrigins: Iterable<string> = [], options?: OriginGuardOptions) {
-    const normalized = new Set<string>();
-    for (const item of allowedOrigins) {
-      normalized.add(normalizeOrigin(item));
-    }
-    this.allowed = normalized;
-    this.allowMissing = options?.allowMissingOrigin ?? true;
-  }
-
-  isAllowed(origin: string | undefined | null): boolean {
-    if (origin === undefined || origin === null) {
-      return this.allowMissing;
-    }
-    try {
-      return this.allowed.has(normalizeOrigin(origin));
-    } catch {
-      return false;
-    }
-  }
-
-  check(origin: string | undefined | null): void {
-    if (!this.isAllowed(origin)) {
-      throw new Error(`Forbidden HTTP Origin: ${String(origin)}`);
-    }
-  }
-}
-
-export interface McpServerOptions {
-  readonly name: string;
-  readonly version: string;
-  readonly revision?: McpRevision;
-  readonly cacheHints?: CacheHints;
-  readonly originGuard?: OriginGuard;
-  readonly instructions?: string;
-  readonly supportedVersions?: readonly McpRevision[];
-}
-
-function validatePromptArguments(prompt: Prompt, rawArgs: unknown): Record<string, string> {
-  if (!isRecord(rawArgs)) {
-    throw new JsonRpcError(INVALID_PARAMS, "Invalid params: arguments must be an object");
-  }
-  const args: Record<string, string> = {};
-  for (const [k, v] of Object.entries(rawArgs)) {
-    if (typeof v !== "string") {
-      throw new JsonRpcError(INVALID_PARAMS, `Prompt argument "${k}" must be a string`);
-    }
-    args[k] = v;
-  }
-  const declared = prompt.arguments ?? [];
-  for (const arg of declared) {
-    const missing = !Object.hasOwn(args, arg.name) || args[arg.name].trim() === "";
-    if (arg.required && missing) {
-      throw new JsonRpcError(INVALID_PARAMS, `Missing required prompt argument: ${arg.name}`, {
-        argument: arg.name,
-      });
-    }
-  }
-  return args;
-}
-
-function extractRpcId(req: Record<string, unknown>): string | number | null {
-  const rawId = req.id;
-  return typeof rawId === "string" || typeof rawId === "number" ? rawId : null;
-}
-
+/**
+ * An MCP server. Register tools, resources, templates and prompts, then serve it with {@link
+ * serveStdio}, {@link StreamableHttpHandler} or {@link McpServer.createHttpServer}.
+ * Capabilities follow from what is registered: a method whose capability is not declared
+ * answers -32601. On 2026-07-28 it applies the stateless envelope rules (per-request `_meta`,
+ * `resultType`, `serverInfo`, cache hints) and, while it declares an older revision, also
+ * serves clients that open with `initialize`.
+ */
 export class McpServer {
+  /** The server name reported in `serverInfo`. */
   readonly name: string;
+  /** The server version reported in `serverInfo`. */
   readonly version: string;
+  /** The revision the server speaks. */
   readonly revision: McpRevision;
+  /** The SEP-2549 hints stated on lists, discover and reads; unset means 0 ms, private. */
   readonly cacheHints?: CacheHints;
+  /** The Origin allowlist for HTTP; unset accepts only loopback origins or none. */
   readonly originGuard?: OriginGuard;
+  /** Instructions returned by `initialize`, if any. */
   readonly instructions?: string;
+  /** The revisions the server declares; an older one makes it dual-era. */
   readonly supportedVersions: readonly McpRevision[];
 
   private readonly tools = new Map<string, { tool: Tool; handler: ToolHandler }>();
   private readonly resources = new Map<string, { resource: Resource; handler: ResourceHandler }>();
   private readonly templates = new Map<string, ResourceTemplate>();
   private readonly prompts = new Map<string, { prompt: Prompt; handler: PromptHandler }>();
+  private legacyOpened = false;
 
+  /**
+   * @param options - see {@link McpServerOptions}
+   * @throws Error when the name or version is empty or the revision is unknown
+   */
   constructor(options: McpServerOptions) {
     if (options.name.trim() === "" || options.version.trim() === "") {
       throw new Error("McpServer name and version must be non-empty");
@@ -187,13 +124,21 @@ export class McpServer {
       (rev === REVISION_2026_07_28 ? [...SUPPORTED_REVISIONS] : [rev]);
   }
 
+  /**
+   * Registers a tool, replacing one of the same name.
+   * @param tool - its definition
+   * @param handler - what runs on `tools/call`
+   * @throws Error when the name is not 1-128 characters of `A-Z a-z 0-9 _ - .`
+   */
   registerTool(tool: Tool, handler: ToolHandler): void {
-    if (tool.name.trim() === "") {
-      throw new Error("Tool.name must be non-empty");
-    }
+    assertToolName(tool.name);
     this.tools.set(tool.name, { tool, handler });
   }
 
+  /**
+   * Registers a resource, replacing one with the same URI.
+   * @throws Error when the URI or name is empty
+   */
   registerResource(resource: Resource, handler: ResourceHandler): void {
     if (resource.uri.trim() === "" || resource.name.trim() === "") {
       throw new Error("Resource.uri and Resource.name must be non-empty");
@@ -201,6 +146,10 @@ export class McpServer {
     this.resources.set(resource.uri, { resource, handler });
   }
 
+  /**
+   * Registers a resource template listed by `resources/templates/list`.
+   * @throws Error when the template or name is empty
+   */
   registerResourceTemplate(template: ResourceTemplate): void {
     if (template.uriTemplate.trim() === "" || template.name.trim() === "") {
       throw new Error("ResourceTemplate.uriTemplate and name must be non-empty");
@@ -208,6 +157,10 @@ export class McpServer {
     this.templates.set(template.uriTemplate, template);
   }
 
+  /**
+   * Registers a prompt, replacing one of the same name.
+   * @throws Error when the name is empty
+   */
   registerPrompt(prompt: Prompt, handler: PromptHandler): void {
     if (prompt.name.trim() === "") {
       throw new Error("Prompt.name must be non-empty");
@@ -215,6 +168,10 @@ export class McpServer {
     this.prompts.set(prompt.name, { prompt, handler });
   }
 
+  /**
+   * @returns the capabilities derived from what is registered: `tools`, `resources` (resources
+   * or templates) and `prompts`.
+   */
   capabilities(): Record<string, Record<string, never>> {
     const caps: Record<string, Record<string, never>> = {};
     if (this.tools.size > 0) {
@@ -229,9 +186,12 @@ export class McpServer {
     return caps;
   }
 
+  // withListMeta adds the SEP-2549 cache hints 2026-07-28 requires on list
+  // results, server/discover and resources/read. Without configured hints the
+  // server states "do not cache" (ttlMs 0, private) rather than nothing.
   private withListMeta(payload: Record<string, unknown>): Record<string, unknown> {
-    if (this.cacheHints !== undefined && this.revision === REVISION_2026_07_28) {
-      return this.cacheHints.applyToList(payload);
+    if (this.revision === REVISION_2026_07_28) {
+      return (this.cacheHints ?? NO_CACHE).applyToList(payload);
     }
     return payload;
   }
@@ -257,7 +217,6 @@ export class McpServer {
     const caps = this.capabilities();
     const info = { name: this.name, version: this.version };
     const res: Record<string, unknown> = {
-      resultType: "discover",
       protocolVersion: this.revision,
       supportedVersions: [...this.supportedVersions],
       serverInfo: info,
@@ -279,7 +238,7 @@ export class McpServer {
     if (this.instructions) {
       res.instructions = this.instructions;
     }
-    return res;
+    return this.withListMeta(res);
   }
 
   private async handleToolsCall(params: Record<string, unknown>): Promise<Record<string, unknown>> {
@@ -318,10 +277,8 @@ export class McpServer {
         this.revision === REVISION_2026_07_28 ? INVALID_PARAMS : LEGACY_RESOURCE_NOT_FOUND;
       throw new JsonRpcError(code, `Resource not found: ${uri}`, { uri });
     }
-    return formatResourceOutput(
-      uri,
-      entry.resource.mimeType ?? "text/plain",
-      await entry.handler(uri),
+    return this.withListMeta(
+      formatResourceOutput(uri, entry.resource.mimeType ?? "text/plain", await entry.handler(uri)),
     );
   }
 
@@ -396,7 +353,8 @@ export class McpServer {
         "prompts/list": () => this.handlePromptsList(),
         "prompts/get": () => this.handlePromptsGet(params),
       };
-    const handler = Object.hasOwn(routes, method) ? routes[method] : undefined;
+    const handler =
+      Object.hasOwn(routes, method) && !isRemovedMethod(this, method) ? routes[method] : undefined;
     if (!handler) {
       throw new JsonRpcError(METHOD_NOT_FOUND, `Method not found: ${method}`);
     }
@@ -407,12 +365,15 @@ export class McpServer {
     reqId: string | number | null,
     method: string,
     params: Record<string, unknown>,
+    stateless: boolean,
   ): Promise<JsonRpcResponse> {
     if (method === "notifications/initialized") {
       return rpcResult(reqId, {});
     }
     try {
-      return rpcResult(reqId, await this.dispatch(method, params));
+      const result = await this.dispatch(method, params);
+      const info = { name: this.name, version: this.version };
+      return rpcResult(reqId, stateless ? completeResult(result, info) : result);
     } catch (err) {
       if (err instanceof JsonRpcError) {
         return rpcError(reqId, err.code, err.message, err.data);
@@ -421,12 +382,21 @@ export class McpServer {
     }
   }
 
-  async handleRequest(req: unknown): Promise<JsonRpcResponse | null> {
+  /**
+   * Answers one decoded JSON-RPC message.
+   * @param req - the decoded message
+   * @param options - what the transport knows; omit on a single connection (stdio)
+   * @returns the response, or null for a notification
+   */
+  async handleRequest(
+    req: unknown,
+    options?: HandleRequestOptions,
+  ): Promise<JsonRpcResponse | null> {
     if (!isRecord(req)) {
       return rpcError(null, INVALID_REQUEST, "Invalid Request");
     }
     const hasId = Object.hasOwn(req, "id");
-    const reqId = extractRpcId(req);
+    const reqId = rpcIdOf(req);
     const method = req.method;
     if (req.jsonrpc !== "2.0" || typeof method !== "string" || method.trim() === "") {
       return rpcError(reqId, INVALID_REQUEST, "Invalid Request");
@@ -437,9 +407,31 @@ export class McpServer {
     if (!hasId) {
       return null;
     }
-    return this.executeRpc(reqId, method, req.params ?? {});
+    const hint: EraHint = options ?? { legacy: this.legacyOpened };
+    const refusal = metaRefusal(this, req, hint);
+    if (refusal !== null) {
+      return refusal;
+    }
+    const stateless = isStatelessRequest(this, method, req.params, hint);
+    const resp = await this.executeRpc(reqId, method, req.params ?? {}, stateless);
+    if (options === undefined && !stateless) {
+      this.noteOpening(method, resp);
+    }
+    return resp;
   }
 
+  // noteOpening remembers that the connection opened with a successful
+  // initialize, so its later requests are served as handshake-era.
+  private noteOpening(method: string, resp: JsonRpcResponse): void {
+    if (method === "initialize" && resp.error === undefined) {
+      this.legacyOpened = true;
+    }
+  }
+
+  /**
+   * Answers one JSON-RPC message given as text or UTF-8 bytes, on a single connection (stdio).
+   * @returns the response JSON, or null for a notification; invalid JSON gets a -32700 response
+   */
   async handleJson(raw: string | Uint8Array): Promise<string | null> {
     let decoded: unknown;
     try {
@@ -453,41 +445,48 @@ export class McpServer {
     return response !== null ? JSON.stringify(response) : null;
   }
 
+  /**
+   * Serves one Streamable HTTP POST body, applying the Origin rule and the version-header rules
+   * (`protocolVersion` is the request's `MCP-Protocol-Version` header; required on every
+   * request but a handshake-era `initialize`). Prefer {@link StreamableHttpHandler}, which also
+   * checks the mirrored headers, sessions and bearer tokens.
+   * @param raw - the body
+   * @param options - the Origin and MCP-Protocol-Version headers
+   * @returns the HTTP status (200, 202, 400 or 403) and body
+   */
   async handleHttp(
     raw: string | Uint8Array,
-    options?: { readonly origin?: string | null },
+    options?: { readonly origin?: string | null; readonly protocolVersion?: string | null },
   ): Promise<{ readonly status: number; readonly body: string | null }> {
-    if (this.originGuard !== undefined && !this.originGuard.isAllowed(options?.origin)) {
+    const originOk = this.originGuard
+      ? this.originGuard.isAllowed(options?.origin)
+      : loopbackOriginOrAbsent(options?.origin);
+    if (!originOk) {
       return {
         status: 403,
         body: JSON.stringify(rpcError(null, INVALID_REQUEST, "Forbidden Origin")),
       };
     }
-    const body = await this.handleJson(raw);
-    return body === null ? { status: 202, body: null } : { status: 200, body };
+    const decoded = decodeJsonOrUndefined(raw);
+    if (decoded === undefined) {
+      return { status: 400, body: JSON.stringify(rpcError(null, PARSE_ERROR, "Parse error")) };
+    }
+    const era = httpEra(this, options?.protocolVersion ?? null, decoded);
+    const refusal = era.refusal ?? metaRefusal(this, decoded, era.hint ?? {});
+    if (refusal) {
+      return { status: 400, body: JSON.stringify(refusal) };
+    }
+    const response = await this.handleRequest(decoded, era.hint);
+    return response === null
+      ? { status: 202, body: null }
+      : { status: 200, body: JSON.stringify(response) };
   }
 
+  /**
+   * @returns an unstarted `node:http` server that answers POSTs through {@link
+   * McpServer.handleHttp} and anything else with 405.
+   */
   createHttpServer(): Server {
-    return createServer(async (req: IncomingMessage, res: ServerResponse) => {
-      if (req.method !== "POST") {
-        res.writeHead(405, { Allow: "POST", "Content-Type": "application/json" });
-        res.end(JSON.stringify(rpcError(null, INVALID_REQUEST, "Method Not Allowed")));
-        return;
-      }
-      const chunks: Buffer[] = [];
-      for await (const chunk of req) {
-        chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as Uint8Array));
-      }
-      const originHeader = Array.isArray(req.headers.origin)
-        ? req.headers.origin[0]
-        : req.headers.origin;
-      const out = await this.handleHttp(Buffer.concat(chunks), { origin: originHeader });
-      if (out.body === null) {
-        res.writeHead(out.status).end();
-        return;
-      }
-      res.writeHead(out.status, { "Content-Type": "application/json" });
-      res.end(out.body);
-    });
+    return nodePostServer((raw, headers) => this.handleHttp(raw, headers));
   }
 }

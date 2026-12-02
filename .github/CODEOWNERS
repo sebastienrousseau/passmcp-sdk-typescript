@@ -1,0 +1,10 @@
+# SPDX-FileCopyrightText: 2026 Sebastien Rousseau <sebastian.rousseau@gmail.com>
+# SPDX-License-Identifier: Apache-2.0
+#
+# Every file in this repository is owned by the maintainer.
+#
+# GOVERNANCE.md records a single maintainer. A CODEOWNERS file does not
+# change that, but it makes the ownership explicit to GitHub, so review
+# requests route automatically and branch protection can require an
+# owner's review once a second maintainer exists.
+*       @sebastienrousseau

@@ -10,7 +10,9 @@
     "isolatedModules": true,
     "noImplicitReturns": true,
     "noFallthroughCasesInSwitch": true,
-    "skipLibCheck": true
+    "skipLibCheck": true,
+    "types": ["node"],
+    "customConditions": ["source"]
   },
   "include": [
     "src/**/*.ts",
