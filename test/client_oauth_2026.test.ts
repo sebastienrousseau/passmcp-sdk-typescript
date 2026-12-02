@@ -59,3 +59,25 @@ test("HttpClientTransport mirrors Mcp-Name, base64-encoding unsafe values", asyn
   const encoded = `=?base64?${Buffer.from("docs://café", "utf8").toString("base64")}?=`;
   assert.deepEqual(names.slice(-2), ["status", encoded]);
 });
+
+const AS_DOC = {
+  issuer: "https://auth.example.com/tenant",
+  authorization_endpoint: "https://auth.example.com/tenant/authorize",
+  token_endpoint: "https://auth.example.com/tenant/token",
+  code_challenge_methods_supported: ["S256"],
+};
+
+test("Authorization Server Metadata issuer is compared exactly (RFC 8414 3.3)", () => {
+  validateAuthorizationServerMetadata(AS_DOC, "https://auth.example.com/tenant");
+  for (const expected of ["https://auth.example.com/tenant/", "https://AUTH.example.com/tenant"]) {
+    assert.throws(() => validateAuthorizationServerMetadata(AS_DOC, expected), OAuthError);
+  }
+  assert.throws(
+    () =>
+      validateAuthorizationServerMetadata(
+        { ...AS_DOC, issuer: "https://auth.example.com/tenant/" },
+        "https://auth.example.com/tenant",
+      ),
+    OAuthError,
+  );
+});

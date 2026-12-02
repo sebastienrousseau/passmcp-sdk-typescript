@@ -253,10 +253,10 @@ export function validateAuthorizationServerMetadata(
 ): AuthorizationServerMetadata {
   const doc = decodeMetadataObject(raw, "Authorization Server Metadata");
   const issuer = requireNonEmptyEndpoint(doc, "issuer", false);
-  if (
-    expectedIssuer !== undefined &&
-    issuer.replace(/\/+$/, "") !== expectedIssuer.replace(/\/+$/, "")
-  ) {
+  // RFC 8414 section 3.3: the issuer MUST be identical to the one the
+  // metadata was requested for. Exact comparison: no trailing-slash
+  // trimming, no case folding.
+  if (expectedIssuer !== undefined && issuer !== expectedIssuer) {
     throw new OAuthError(`Issuer mismatch: got "${issuer}", expected "${expectedIssuer}"`);
   }
   const authorizationEndpoint = requireNonEmptyEndpoint(doc, "authorization_endpoint", true);
