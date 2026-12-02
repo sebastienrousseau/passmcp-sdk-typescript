@@ -3,6 +3,7 @@
 
 import { randomBytes } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { metaRefusal } from "./conformance.ts";
 import { buildBearerChallenge } from "./oauth.ts";
 import type { McpServer, OriginGuard } from "./server.ts";
 import {
@@ -208,7 +209,12 @@ export class StreamableHttpHandler {
     if (sess.err !== null) {
       return sess.err;
     }
-    const rpcResp = await this.server.handleRequest(decoded);
+    const stateless = req.headers.get("MCP-Protocol-Version") === REVISION_2026_07_28;
+    const refusal = metaRefusal(this.server, decoded, stateless);
+    if (refusal !== null) {
+      return jsonResponse(400, refusal, sess.headers);
+    }
+    const rpcResp = await this.server.handleRequest(decoded, { stateless });
     if (rpcResp === null) {
       return new Response(null, { status: 202, headers: sess.headers });
     }

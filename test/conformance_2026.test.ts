@@ -1,0 +1,106 @@
+// SPDX-FileCopyrightText: 2026 Sebastien Rousseau <sebastian.rousseau@gmail.com>
+// SPDX-License-Identifier: Apache-2.0
+
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import {
+  CacheHints,
+  HEADER_MISMATCH,
+  INVALID_PARAMS,
+  type JsonRpcResponse,
+  META_SERVER_INFO,
+  METHOD_NOT_FOUND,
+  McpServer,
+  REVISION_2025_11_25,
+  REVISION_2026_07_28,
+  StreamableHttpHandler,
+} from "@passmcp/sdk";
+
+const PROTOCOL_VERSION = "io.modelcontextprotocol/protocolVersion";
+const CLIENT_CAPABILITIES = "io.modelcontextprotocol/clientCapabilities";
+const STATELESS_META = { [PROTOCOL_VERSION]: REVISION_2026_07_28, [CLIENT_CAPABILITIES]: {} };
+const ENDPOINT = "https://mcp.example.com/mcp";
+
+function buildServer(supportedVersions?: readonly (typeof REVISION_2026_07_28)[]): McpServer {
+  const srv = new McpServer({
+    name: "conformance",
+    version: "0.0.11",
+    ...(supportedVersions ? { supportedVersions } : {}),
+  });
+  srv.registerTool({ name: "status", readOnlyHint: true }, () => "ok");
+  srv.registerResource({ uri: "docs://readme", name: "readme" }, () => "hello");
+  srv.registerPrompt({ name: "greet" }, () => "hi");
+  return srv;
+}
+
+function call(
+  srv: McpServer,
+  method: string,
+  params?: Record<string, unknown>,
+): Promise<JsonRpcResponse | null> {
+  return srv.handleRequest({ jsonrpc: "2.0", id: 1, method, ...(params ? { params } : {}) });
+}
+
+test("a stateless request missing clientCapabilities is refused with -32602", async () => {
+  const srv = buildServer();
+  const partial = await call(srv, "tools/list", {
+    _meta: { [PROTOCOL_VERSION]: REVISION_2026_07_28 },
+  });
+  assert.equal(partial?.error?.code, INVALID_PARAMS);
+  const noVersion = await call(srv, "tools/list", { _meta: { [CLIENT_CAPABILITIES]: {} } });
+  assert.equal(noVersion?.error?.code, INVALID_PARAMS);
+  const bareDiscover = await call(srv, "server/discover");
+  assert.equal(bareDiscover?.error?.code, INVALID_PARAMS);
+  const ok = await call(srv, "tools/list", { _meta: STATELESS_META });
+  assert.equal(ok?.error, undefined);
+});
+
+test("handshake-era requests still work while older revisions are declared", async () => {
+  const srv = buildServer();
+  const init = await call(srv, "initialize", {
+    protocolVersion: REVISION_2025_11_25,
+    capabilities: {},
+    clientInfo: { name: "legacy", version: "1" },
+  });
+  assert.equal(init?.result?.protocolVersion, REVISION_2025_11_25);
+  const list = await call(srv, "tools/list");
+  assert.equal(Array.isArray(list?.result?.tools), true);
+});
+
+test("a 2026-07-28-only server requires _meta on every request", async () => {
+  const srv = buildServer([REVISION_2026_07_28]);
+  const bare = await call(srv, "tools/list");
+  assert.equal(bare?.error?.code, INVALID_PARAMS);
+});
+
+function post(headers: Record<string, string>, body: unknown): Request {
+  return new Request(ENDPOINT, { method: "POST", headers, body: JSON.stringify(body) });
+}
+
+const HDR_2026 = { "MCP-Protocol-Version": REVISION_2026_07_28 };
+
+async function errorCode(resp: Response): Promise<number | undefined> {
+  return ((await resp.json()) as { error?: { code: number } }).error?.code;
+}
+
+test("Streamable HTTP refuses a missing _meta field with 400 and -32602", async () => {
+  const handler = new StreamableHttpHandler(buildServer());
+  const resp = await handler.fetch(
+    post(
+      { ...HDR_2026, "Mcp-Method": "tools/list" },
+      {
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/list",
+        params: { _meta: { [PROTOCOL_VERSION]: REVISION_2026_07_28 } },
+      },
+    ),
+  );
+  assert.equal(resp.status, 400);
+  assert.equal(await errorCode(resp), INVALID_PARAMS);
+
+  const viaServer = await buildServer().handleHttp(
+    JSON.stringify({ jsonrpc: "2.0", id: 2, method: "server/discover" }),
+  );
+  assert.equal(viaServer.status, 400);
+});

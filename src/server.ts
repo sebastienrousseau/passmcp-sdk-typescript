@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { decodeJsonOrUndefined, metaRefusal } from "./conformance.ts";
 import { OriginGuard, type OriginGuardOptions } from "./origin.ts";
 import { CacheHints, type CacheHintsInit, type CacheScope, validateObjectSchema } from "./schema.ts";
 import {
@@ -93,6 +94,13 @@ function validatePromptArguments(prompt: Prompt, rawArgs: unknown): Record<strin
     }
   }
   return args;
+}
+
+export interface HandleRequestOptions {
+  // stateless marks a request whose transport already declared 2026-07-28
+  // (the Streamable HTTP MCP-Protocol-Version header), so it is held to the
+  // stateless envelope rules even without _meta.
+  readonly stateless?: boolean;
 }
 
 function extractRpcId(req: Record<string, unknown>): string | number | null {
@@ -367,7 +375,10 @@ export class McpServer {
     }
   }
 
-  async handleRequest(req: unknown): Promise<JsonRpcResponse | null> {
+  async handleRequest(
+    req: unknown,
+    options?: HandleRequestOptions,
+  ): Promise<JsonRpcResponse | null> {
     if (!isRecord(req)) {
       return rpcError(null, INVALID_REQUEST, "Invalid Request");
     }
@@ -382,6 +393,10 @@ export class McpServer {
     }
     if (!hasId) {
       return null;
+    }
+    const refusal = metaRefusal(this, req, options?.stateless === true);
+    if (refusal !== null) {
+      return refusal;
     }
     return this.executeRpc(reqId, method, req.params ?? {});
   }
@@ -408,6 +423,10 @@ export class McpServer {
         status: 403,
         body: JSON.stringify(rpcError(null, INVALID_REQUEST, "Forbidden Origin")),
       };
+    }
+    const refusal = metaRefusal(this, decodeJsonOrUndefined(raw), false);
+    if (refusal !== null) {
+      return { status: 400, body: JSON.stringify(refusal) };
     }
     const body = await this.handleJson(raw);
     return body === null ? { status: 202, body: null } : { status: 200, body };

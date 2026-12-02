@@ -197,7 +197,17 @@ test("omits undeclared capabilities and rejects undeclared RPCs with -32601", as
   const init = await srv.handleRequest({ jsonrpc: "2.0", id: 1, method: "initialize" });
   assert.deepEqual(init?.result?.capabilities, {});
 
-  const disc = await srv.handleRequest({ jsonrpc: "2.0", id: 2, method: "server/discover" });
+  const disc = await srv.handleRequest({
+    jsonrpc: "2.0",
+    id: 2,
+    method: "server/discover",
+    params: {
+      _meta: {
+        "io.modelcontextprotocol/protocolVersion": REVISION_2026_07_28,
+        "io.modelcontextprotocol/clientCapabilities": {},
+      },
+    },
+  });
   assert.deepEqual(disc?.result?.capabilities, {});
   assert.equal("tools" in (disc?.result ?? {}), false);
   assert.equal("resources" in (disc?.result ?? {}), false);

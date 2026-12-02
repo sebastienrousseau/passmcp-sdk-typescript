@@ -65,6 +65,7 @@ export {
   validateObjectSchema,
 } from "./schema.ts";
 export {
+  type HandleRequestOptions,
   McpServer,
   type McpServerOptions,
   OriginGuard,
