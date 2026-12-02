@@ -72,6 +72,10 @@ release stream with its first signed tag.
 
 ### Fixed
 
+- **`parseBearerChallenge` reads quoted-pairs** (RFC 9110 quoted-string): a
+  `\"` or `\\` inside a quoted auth-param value is unescaped instead of
+  ending the value early, so it reads back every value `buildBearerChallenge`
+  writes.
 - **Authorization Server Metadata issuer comparison is exact** (RFC 8414
   section 3.3): `validateAuthorizationServerMetadata` no longer trims trailing
   slashes before comparing with the expected issuer.

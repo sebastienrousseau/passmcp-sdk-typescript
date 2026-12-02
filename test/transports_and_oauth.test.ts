@@ -377,6 +377,13 @@ test("computes and verifies RFC 7636 S256 PKCE challenges and Bearer challenges"
   assert.equal(parsed.error, "invalid_token");
   assert.equal(parsed.errorDescription, "Token expired");
   assert.throws(() => parseBearerChallenge('Basic realm="x"'), OAuthError);
+
+  // RFC 9110 quoted-string: a quoted-pair (\" or \\) is part of the value.
+  const quoted = parseBearerChallenge(
+    'Bearer error="invalid_token", error_description="the \\"aud\\" claim \\\\ is wrong", scope="s"',
+  );
+  assert.equal(quoted.errorDescription, 'the "aud" claim \\ is wrong');
+  assert.equal(quoted.scope, "s");
 });
 
 test("derives and validates RFC 9728 Protected Resource Metadata", () => {

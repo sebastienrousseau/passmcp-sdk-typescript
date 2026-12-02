@@ -5,7 +5,9 @@ import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { isRecord } from "./types.ts";
 
 const PKCE_UNRESERVED_RE = /^[A-Za-z0-9\-._~]{43,128}$/;
-const AUTH_PARAM_RE = /([A-Za-z0-9_-]+)\s*=\s*(?:"([^"]*)"|([^\s,]+))/g;
+// An auth-param value is a token or an RFC 9110 quoted-string, whose
+// quoted-pairs (a backslash and the character it escapes) are unescaped.
+const AUTH_PARAM_RE = /([A-Za-z0-9_-]+)\s*=\s*(?:"((?:[^"\\]|\\.)*)"|([^\s,]+))/g;
 
 export class OAuthError extends Error {
   constructor(message: string) {
@@ -98,7 +100,7 @@ function extractAuthParams(afterScheme: string): Record<string, string> {
   const parsed: Record<string, string> = {};
   for (const match of afterScheme.trim().matchAll(AUTH_PARAM_RE)) {
     const key = match[1].toLowerCase();
-    const val = match[2] !== undefined ? match[2] : match[3];
+    const val = match[2] !== undefined ? match[2].replace(/\\(.)/g, "$1") : match[3];
     parsed[key] = val !== undefined ? val : "";
   }
   return parsed;
