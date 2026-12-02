@@ -111,6 +111,7 @@ export {
   type ToolAnnotations,
   type ToolCallOutput,
   type ToolContentItem,
+  UNSUPPORTED_PROTOCOL_VERSION,
 } from "./types.ts";
 
 export const SDK_VERSION = "0.0.10";

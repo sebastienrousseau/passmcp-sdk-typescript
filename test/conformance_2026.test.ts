@@ -237,6 +237,7 @@ test("without an OriginGuard only a loopback Origin is accepted", async () => {
   for (const [origin, want] of cases) {
     const headers = origin === undefined ? hdrs : { ...hdrs, Origin: origin };
     assert.equal((await handler.fetch(post(headers, listBody))).status, want, origin);
-    assert.equal((await srv.handleHttp(raw, { origin })).status, want, origin);
+    const viaServer = await srv.handleHttp(raw, { origin, protocolVersion: REVISION_2026_07_28 });
+    assert.equal(viaServer.status, want, origin);
   }
 });

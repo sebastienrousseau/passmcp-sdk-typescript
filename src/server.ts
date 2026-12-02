@@ -6,9 +6,12 @@ import {
   assertToolName,
   completeResult,
   decodeJsonOrUndefined,
+  type EraHint,
+  httpEra,
   isRemovedMethod,
   isStatelessRequest,
   metaRefusal,
+  rpcIdOf,
 } from "./conformance.ts";
 import { OriginGuard, type OriginGuardOptions, loopbackOriginOrAbsent } from "./origin.ts";
 import { CacheHints, type CacheHintsInit, type CacheScope, validateObjectSchema } from "./schema.ts";
@@ -105,17 +108,10 @@ function validatePromptArguments(prompt: Prompt, rawArgs: unknown): Record<strin
 
 const NO_CACHE = new CacheHints(0, "private");
 
-export interface HandleRequestOptions {
-  // stateless marks a request whose transport already declared 2026-07-28
-  // (the Streamable HTTP MCP-Protocol-Version header), so it is held to the
-  // stateless envelope rules even without _meta.
-  readonly stateless?: boolean;
-}
-
-function extractRpcId(req: Record<string, unknown>): string | number | null {
-  const rawId = req.id;
-  return typeof rawId === "string" || typeof rawId === "number" ? rawId : null;
-}
+// HandleRequestOptions carries what the transport knows about the
+// conversation (see EraHint). Without options the server assumes a single
+// connection (stdio) and remembers whether it opened with initialize.
+export interface HandleRequestOptions extends EraHint {}
 
 export class McpServer {
   readonly name: string;
@@ -130,6 +126,7 @@ export class McpServer {
   private readonly resources = new Map<string, { resource: Resource; handler: ResourceHandler }>();
   private readonly templates = new Map<string, ResourceTemplate>();
   private readonly prompts = new Map<string, { prompt: Prompt; handler: PromptHandler }>();
+  private legacyOpened = false;
 
   constructor(options: McpServerOptions) {
     if (options.name.trim() === "" || options.version.trim() === "") {
@@ -394,7 +391,7 @@ export class McpServer {
       return rpcError(null, INVALID_REQUEST, "Invalid Request");
     }
     const hasId = Object.hasOwn(req, "id");
-    const reqId = extractRpcId(req);
+    const reqId = rpcIdOf(req);
     const method = req.method;
     if (req.jsonrpc !== "2.0" || typeof method !== "string" || method.trim() === "") {
       return rpcError(reqId, INVALID_REQUEST, "Invalid Request");
@@ -405,12 +402,25 @@ export class McpServer {
     if (!hasId) {
       return null;
     }
-    const refusal = metaRefusal(this, req, options?.stateless === true);
+    const hint: EraHint = options ?? { legacy: this.legacyOpened };
+    const refusal = metaRefusal(this, req, hint);
     if (refusal !== null) {
       return refusal;
     }
-    const stateless = isStatelessRequest(this, method, req.params, options?.stateless === true);
-    return this.executeRpc(reqId, method, req.params ?? {}, stateless);
+    const stateless = isStatelessRequest(this, method, req.params, hint);
+    const resp = await this.executeRpc(reqId, method, req.params ?? {}, stateless);
+    if (options === undefined && !stateless) {
+      this.noteOpening(method, resp);
+    }
+    return resp;
+  }
+
+  // noteOpening remembers that the connection opened with a successful
+  // initialize, so its later requests are served as handshake-era.
+  private noteOpening(method: string, resp: JsonRpcResponse): void {
+    if (method === "initialize" && resp.error === undefined) {
+      this.legacyOpened = true;
+    }
   }
 
   async handleJson(raw: string | Uint8Array): Promise<string | null> {
@@ -426,9 +436,12 @@ export class McpServer {
     return response !== null ? JSON.stringify(response) : null;
   }
 
+  // handleHttp serves one Streamable HTTP POST body. protocolVersion is the
+  // request's MCP-Protocol-Version header; it is required on every request
+  // but a handshake-era initialize.
   async handleHttp(
     raw: string | Uint8Array,
-    options?: { readonly origin?: string | null },
+    options?: { readonly origin?: string | null; readonly protocolVersion?: string | null },
   ): Promise<{ readonly status: number; readonly body: string | null }> {
     const originOk = this.originGuard
       ? this.originGuard.isAllowed(options?.origin)
@@ -439,12 +452,19 @@ export class McpServer {
         body: JSON.stringify(rpcError(null, INVALID_REQUEST, "Forbidden Origin")),
       };
     }
-    const refusal = metaRefusal(this, decodeJsonOrUndefined(raw), false);
-    if (refusal !== null) {
+    const decoded = decodeJsonOrUndefined(raw);
+    if (decoded === undefined) {
+      return { status: 400, body: JSON.stringify(rpcError(null, PARSE_ERROR, "Parse error")) };
+    }
+    const era = httpEra(this, options?.protocolVersion ?? null, decoded);
+    const refusal = era.refusal ?? metaRefusal(this, decoded, era.hint ?? {});
+    if (refusal) {
       return { status: 400, body: JSON.stringify(refusal) };
     }
-    const body = await this.handleJson(raw);
-    return body === null ? { status: 202, body: null } : { status: 200, body };
+    const response = await this.handleRequest(decoded, era.hint);
+    return response === null
+      ? { status: 202, body: null }
+      : { status: 200, body: JSON.stringify(response) };
   }
 
   createHttpServer(): Server {
@@ -461,7 +481,11 @@ export class McpServer {
       const originHeader = Array.isArray(req.headers.origin)
         ? req.headers.origin[0]
         : req.headers.origin;
-      const out = await this.handleHttp(Buffer.concat(chunks), { origin: originHeader });
+      const versionHeader = req.headers["mcp-protocol-version"];
+      const out = await this.handleHttp(Buffer.concat(chunks), {
+        origin: originHeader,
+        protocolVersion: Array.isArray(versionHeader) ? versionHeader[0] : versionHeader,
+      });
       if (out.body === null) {
         res.writeHead(out.status).end();
         return;

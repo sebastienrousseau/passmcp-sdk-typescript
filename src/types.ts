@@ -23,6 +23,7 @@ export const INVALID_PARAMS = -32602;
 export const INTERNAL_ERROR = -32603;
 export const LEGACY_RESOURCE_NOT_FOUND = -32002;
 export const HEADER_MISMATCH = -32020;
+export const UNSUPPORTED_PROTOCOL_VERSION = -32022;
 
 export const META_SERVER_INFO = "io.modelcontextprotocol/serverInfo";
 export const META_PROTOCOL_VERSION = "io.modelcontextprotocol/protocolVersion";

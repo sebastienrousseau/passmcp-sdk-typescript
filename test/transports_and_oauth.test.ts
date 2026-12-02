@@ -36,6 +36,12 @@ import {
   verifyS256,
 } from "@passmcp/sdk";
 
+// The per-request metadata every 2026-07-28 request carries.
+const STATELESS_META = {
+  "io.modelcontextprotocol/protocolVersion": REVISION_2026_07_28,
+  "io.modelcontextprotocol/clientCapabilities": {},
+};
+
 const STDIO_SERVER_PATH = resolve(import.meta.dirname, "..", "examples", "stdio-server.mjs");
 
 test("serveStdio handles notifications silently and recovers from malformed JSON lines", async () => {
@@ -52,6 +58,14 @@ test("serveStdio handles notifications silently and recovers from malformed JSON
   input.write('{"jsonrpc":"2.0","method":"notifications/initialized"}\n');
   input.write("{truncated-json\n");
   input.write("   \n");
+  input.write(
+    `${JSON.stringify({
+      jsonrpc: "2.0",
+      id: 6,
+      method: "initialize",
+      params: { protocolVersion: REVISION_2025_11_25, capabilities: {} },
+    })}\n`,
+  );
   input.write('{"jsonrpc":"2.0","id":7,"method":"ping"}\n');
   input.end();
   await loopPromise;
@@ -60,10 +74,10 @@ test("serveStdio handles notifications silently and recovers from malformed JSON
     .join("")
     .split("\n")
     .filter((line) => line.trim() !== "");
-  assert.equal(lines.length, 2);
+  assert.equal(lines.length, 3);
   const errFrame = JSON.parse(lines[0]) as { error: { code: number } };
   assert.equal(errFrame.error.code, PARSE_ERROR);
-  const pingFrame = JSON.parse(lines[1]) as { id: number; result: Record<string, unknown> };
+  const pingFrame = JSON.parse(lines[2]) as { id: number; result: Record<string, unknown> };
   assert.equal(pingFrame.id, 7);
   assert.deepEqual(pingFrame.result, {});
 });
@@ -144,7 +158,12 @@ function buildValidatedServer(): McpServer {
 
 test("validates tool inputSchema, structuredContent, prompt arguments, and CacheHints", async () => {
   const srv = buildValidatedServer();
-  const listResp = await srv.handleRequest({ jsonrpc: "2.0", id: 1, method: "tools/list" });
+  const listResp = await srv.handleRequest({
+    jsonrpc: "2.0",
+    id: 1,
+    method: "tools/list",
+    params: { _meta: STATELESS_META },
+  });
   assert.equal(listResp?.result?.ttlMs, 120_000);
   assert.equal(listResp?.result?.cacheScope, "private");
 
@@ -157,7 +176,7 @@ test("validates tool inputSchema, structuredContent, prompt arguments, and Cache
       jsonrpc: "2.0",
       id: 2,
       method: "tools/call",
-      params: { name: "compute", arguments: badArgs },
+      params: { name: "compute", arguments: badArgs, _meta: STATELESS_META },
     });
     assert.equal(resp?.error?.code, INVALID_PARAMS);
   }
@@ -166,7 +185,7 @@ test("validates tool inputSchema, structuredContent, prompt arguments, and Cache
     jsonrpc: "2.0",
     id: 5,
     method: "tools/call",
-    params: { name: "compute", arguments: { count: 4, label: "ok" } },
+    params: { name: "compute", arguments: { count: 4, label: "ok" }, _meta: STATELESS_META },
   });
   assert.deepEqual(validCall?.result?.structuredContent, { doubled: 8 });
 
@@ -174,7 +193,7 @@ test("validates tool inputSchema, structuredContent, prompt arguments, and Cache
     jsonrpc: "2.0",
     id: 6,
     method: "prompts/get",
-    params: { name: "greet", arguments: {} },
+    params: { name: "greet", arguments: {}, _meta: STATELESS_META },
   });
   assert.equal(missingPromptArg?.error?.code, INVALID_PARAMS);
 
@@ -266,8 +285,17 @@ test("StreamableHttpHandler enforces 2026-07-28 -32020 header mismatch and 404 u
   const unknownMethod = await handler.fetch(
     new Request("https://mcp.example.com/mcp", {
       method: "POST",
-      headers: { Authorization: "Bearer good-token" },
-      body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "prompts/list" }),
+      headers: {
+        Authorization: "Bearer good-token",
+        "MCP-Protocol-Version": REVISION_2026_07_28,
+        "MCP-Method": "prompts/list",
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 2,
+        method: "prompts/list",
+        params: { _meta: STATELESS_META },
+      }),
     }),
   );
   assert.equal(unknownMethod.status, 404);
@@ -296,6 +324,7 @@ test("StreamableHttpHandler issues and enforces Mcp-Session-Id in stateful mode"
   const missingSession = await handler.fetch(
     new Request("https://mcp.example.com/mcp", {
       method: "POST",
+      headers: { "MCP-Protocol-Version": REVISION_2025_11_25 },
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" }),
     }),
   );
@@ -310,7 +339,10 @@ test("StreamableHttpHandler issues and enforces Mcp-Session-Id in stateful mode"
   const bogusSession = await handler.fetch(
     new Request("https://mcp.example.com/mcp", {
       method: "POST",
-      headers: { "Mcp-Session-Id": "unknown-session" },
+      headers: {
+        "Mcp-Session-Id": "unknown-session",
+        "MCP-Protocol-Version": REVISION_2025_11_25,
+      },
       body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "ping" }),
     }),
   );

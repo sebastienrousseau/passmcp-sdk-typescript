@@ -5,11 +5,13 @@
 // to any one method.
 //
 // A server on 2026-07-28 that also declares handshake-era revisions in
-// supportedVersions serves both generations on one endpoint. A request that
-// carries neither stateless _meta key (and no 2026-07-28 HTTP header) is
-// then a handshake-era request and is answered as one; anything else is a
-// stateless request and must carry both keys. A server that declares only
-// 2026-07-28 treats every request as stateless.
+// supportedVersions serves both generations on one endpoint, choosing the
+// era from how the client opens (versioning, Backward Compatibility): an
+// initialize opens a handshake-era conversation, and only that conversation
+// (the stdio connection, or HTTP requests naming a handshake-era
+// MCP-Protocol-Version) is answered without the stateless _meta. Any other
+// request is stateless and must carry both keys. A server that declares
+// only 2026-07-28 treats every request as stateless.
 
 import {
   INVALID_PARAMS,
@@ -19,8 +21,10 @@ import {
   META_CLIENT_CAPABILITIES,
   META_PROTOCOL_VERSION,
   META_SERVER_INFO,
+  HEADER_MISMATCH,
   REVISION_2026_07_28,
   rpcError,
+  UNSUPPORTED_PROTOCOL_VERSION,
 } from "./types.ts";
 
 export interface RevisionView {
@@ -59,21 +63,27 @@ function hasStatelessMeta(params: unknown): boolean {
   return Object.hasOwn(meta, META_PROTOCOL_VERSION) || Object.hasOwn(meta, META_CLIENT_CAPABILITIES);
 }
 
+// EraHint is what the transport knows about the conversation a request
+// belongs to: stateless when it declared 2026-07-28 (the HTTP header), and
+// legacy when the client opened it with initialize.
+export interface EraHint {
+  readonly stateless?: boolean;
+  readonly legacy?: boolean;
+}
+
 export function isStatelessRequest(
   view: RevisionView,
   method: string,
   params: unknown,
-  statelessHint: boolean,
+  hint: EraHint,
 ): boolean {
   if (view.revision !== REVISION_2026_07_28) {
     return false;
   }
-  return (
-    statelessHint ||
-    method === "server/discover" ||
-    !servesHandshakeEra(view) ||
-    hasStatelessMeta(params)
-  );
+  if (hint.stateless === true || !servesHandshakeEra(view) || hasStatelessMeta(params)) {
+    return true;
+  }
+  return method !== "initialize" && hint.legacy !== true;
 }
 
 export function missingRequestMeta(params: unknown): string[] {
@@ -89,13 +99,35 @@ export function missingRequestMeta(params: unknown): string[] {
   return missing;
 }
 
-// metaRefusal is the -32602 answer to a stateless request whose _meta lacks
-// a required key, or null when the request is not one. Envelope errors and
+export function rpcIdOf(req: Record<string, unknown>): string | number | null {
+  return typeof req.id === "string" || typeof req.id === "number" ? req.id : null;
+}
+
+// unsupportedVersion is the -32022 error for a protocol version the server
+// does not implement, listing the versions it does.
+export function unsupportedVersion(
+  view: RevisionView,
+  id: string | number | null,
+  requested: string,
+): JsonRpcResponse {
+  return rpcError(id, UNSUPPORTED_PROTOCOL_VERSION, "Unsupported protocol version", {
+    supported: [...view.supportedVersions],
+    requested,
+  });
+}
+
+function isSupportedVersion(view: RevisionView, version: string): boolean {
+  return (view.supportedVersions as readonly string[]).includes(version);
+}
+
+// metaRefusal is the answer to a stateless request whose _meta lacks a
+// required key (-32602) or names a version the server does not implement
+// (-32022), or null when the request is not refused. Envelope errors and
 // notifications are left to the ordinary dispatch path.
 export function metaRefusal(
   view: RevisionView,
   req: unknown,
-  statelessHint: boolean,
+  hint: EraHint,
 ): JsonRpcResponse | null {
   if (!isRecord(req) || !Object.hasOwn(req, "id") || typeof req.method !== "string") {
     return null;
@@ -103,17 +135,52 @@ export function metaRefusal(
   if (isRemovedMethod(view, req.method)) {
     return null;
   }
-  if (!isStatelessRequest(view, req.method, req.params, statelessHint)) {
+  if (!isStatelessRequest(view, req.method, req.params, hint)) {
     return null;
   }
+  const id = rpcIdOf(req);
   const missing = missingRequestMeta(req.params);
-  if (missing.length === 0) {
-    return null;
+  if (missing.length > 0) {
+    return rpcError(id, INVALID_PARAMS, `Invalid params: _meta is missing ${missing.join(", ")}`, {
+      missing,
+    });
   }
-  const id = typeof req.id === "string" || typeof req.id === "number" ? req.id : null;
-  return rpcError(id, INVALID_PARAMS, `Invalid params: _meta is missing ${missing.join(", ")}`, {
-    missing,
-  });
+  const version = requestMeta(req.params)[META_PROTOCOL_VERSION] as string;
+  return isSupportedVersion(view, version) ? null : unsupportedVersion(view, id, version);
+}
+
+// HttpEra is the outcome of the MCP-Protocol-Version header check: either a
+// refusal (always HTTP 400) or the era hint the request is served under.
+export type HttpEra =
+  | { readonly refusal: JsonRpcResponse; readonly hint?: undefined }
+  | { readonly refusal?: undefined; readonly hint: EraHint };
+
+// httpEra applies the Streamable HTTP version-header rules. Every POST
+// carries MCP-Protocol-Version except the handshake-era initialize, which
+// negotiates it; this server supports no client older than 2025-06-18, so a
+// missing header is refused with -32020. An unsupported version is -32022,
+// and a header that disagrees with _meta is -32020.
+export function httpEra(view: RevisionView, header: string | null, decoded: unknown): HttpEra {
+  if (!isRecord(decoded) || typeof decoded.method !== "string") {
+    return { hint: {} };
+  }
+  const id = rpcIdOf(decoded);
+  if (header === null) {
+    return decoded.method === "initialize"
+      ? { hint: { legacy: true } }
+      : { refusal: rpcError(id, HEADER_MISMATCH, "MCP-Protocol-Version header is missing") };
+  }
+  if (!isSupportedVersion(view, header)) {
+    return { refusal: unsupportedVersion(view, id, header) };
+  }
+  const bodyVer = requestMeta(decoded.params)[META_PROTOCOL_VERSION];
+  if (bodyVer !== undefined && bodyVer !== header) {
+    return {
+      refusal: rpcError(id, HEADER_MISMATCH, "MCP-Protocol-Version disagrees with _meta"),
+    };
+  }
+  const stateless = header === REVISION_2026_07_28;
+  return { hint: { stateless, legacy: !stateless } };
 }
 
 // completeResult stamps a stateless result with the resultType every

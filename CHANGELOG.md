@@ -33,9 +33,24 @@ release stream with its first signed tag.
 - **Stateless requests must carry their `_meta`** (MCP `2026-07-28`): a request
   without `io.modelcontextprotocol/protocolVersion` and
   `io.modelcontextprotocol/clientCapabilities` is refused with `-32602` (HTTP
-  `400`). Handshake-era requests are still answered while the server declares
-  an older revision in `supportedVersions`. `McpClient` now sends both keys on
-  every request except `initialize`.
+  `400`), and one naming a version the server does not implement with
+  `-32022` (`UNSUPPORTED_PROTOCOL_VERSION`, `data.supported` and
+  `data.requested`). While the server declares an older revision in
+  `supportedVersions`, a request without `_meta` is served as handshake-era
+  only after the client opened with `initialize`: on stdio, once that
+  connection's `initialize` succeeded; on Streamable HTTP, when the
+  `MCP-Protocol-Version` header names a handshake-era revision.
+  `McpClient` sends both keys on every request until it falls back to
+  `initialize`, and falls back on `-32022` as well as `-32601`.
+- **Breaking: Streamable HTTP requires `MCP-Protocol-Version`** on every
+  POST except a handshake-era `initialize`. `StreamableHttpHandler` and
+  `McpServer.handleHttp` (new `protocolVersion` option, set by
+  `createHttpServer`) answer a missing header with `-32020`, an unsupported
+  version with `-32022` and a header that disagrees with `_meta` with
+  `-32020`, all HTTP `400`. `HttpClientTransport` sends no header on
+  `initialize` and names the negotiated revision afterwards
+  (`negotiatedVersion`), without `MCP-Method` or `Mcp-Name` on a
+  handshake-era revision.
 - **Every stateless result carries `resultType: "complete"`** and
   `io.modelcontextprotocol/serverInfo` in `_meta`; `server/discover` no longer
   returns the undefined `resultType: "discover"`.

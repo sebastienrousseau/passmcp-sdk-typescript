@@ -19,6 +19,7 @@ import {
   METHOD_NOT_FOUND,
   REVISION_2026_07_28,
   type Tool,
+  UNSUPPORTED_PROTOCOL_VERSION,
   toolFromWire,
 } from "./types.ts";
 
@@ -29,13 +30,16 @@ export type TransportCallable = (
 const CLIENT_INFO = { name: "@passmcp/sdk", version: "0.0.10" };
 
 // withRequestMeta adds the per-request metadata 2026-07-28 requires on every
-// request. initialize is the handshake-era opener and keeps its own shape;
-// a handshake-era server ignores the extra _meta keys.
+// request. initialize is the handshake-era opener and keeps its own shape,
+// and so does every request after it: a dual-era server answers stateless
+// _meta statelessly, and refuses it when it disagrees with the negotiated
+// MCP-Protocol-Version header.
 function withRequestMeta(
   method: string,
   params: Record<string, unknown> | undefined,
+  legacy: boolean,
 ): Record<string, unknown> | undefined {
-  if (method === "initialize") {
+  if (method === "initialize" || legacy) {
     return params;
   }
   const base = params ?? {};
@@ -179,6 +183,7 @@ export class McpClient {
   private readonly closeFn?: () => Promise<void>;
   private nextId = 0;
   private toolsCache: Map<string, Tool> | null = null;
+  private legacy = false;
 
   constructor(transport: TransportCallable | TransportObject, options?: McpClientOptions) {
     if (typeof transport === "function") {
@@ -240,7 +245,7 @@ export class McpClient {
   ): Promise<Record<string, unknown>> {
     this.policy.checkTarget(this.transportKind, this.endpoint);
     this.nextId += 1;
-    const wireParams = withRequestMeta(method, params);
+    const wireParams = withRequestMeta(method, params, this.legacy);
     const req: JsonRpcRequest = {
       jsonrpc: "2.0",
       id: this.nextId,
@@ -275,7 +280,12 @@ export class McpClient {
       }
       return res;
     } catch (err) {
-      if (!(err instanceof JsonRpcError) || err.code !== METHOD_NOT_FOUND) {
+      // A handshake-era server answers server/discover with -32601, or
+      // with -32022 when it does not implement 2026-07-28.
+      const fallback =
+        err instanceof JsonRpcError &&
+        (err.code === METHOD_NOT_FOUND || err.code === UNSUPPORTED_PROTOCOL_VERSION);
+      if (!fallback) {
         throw err;
       }
     }
@@ -288,6 +298,7 @@ export class McpClient {
       capabilities: {},
       clientInfo: CLIENT_INFO,
     });
+    this.legacy = true;
     await this.send({ jsonrpc: "2.0", method: "notifications/initialized" });
     return initRes;
   }

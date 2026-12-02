@@ -3,7 +3,7 @@
 
 import { randomBytes } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import { metaRefusal } from "./conformance.ts";
+import { httpEra, metaRefusal } from "./conformance.ts";
 import { buildBearerChallenge } from "./oauth.ts";
 import { loopbackOriginOrAbsent } from "./origin.ts";
 import type { McpServer, OriginGuard } from "./server.ts";
@@ -15,7 +15,6 @@ import {
   type JsonRpcRequest,
   type JsonRpcResponse,
   type McpRevision,
-  META_PROTOCOL_VERSION,
   METHOD_NOT_FOUND,
   PARSE_ERROR,
   REVISION_2026_07_28,
@@ -62,14 +61,6 @@ function readRequestId(decoded: unknown): string | number | null {
   }
   const rawId = decoded.id;
   return typeof rawId === "string" || typeof rawId === "number" ? rawId : null;
-}
-
-function readMetaProtocolVersion(decoded: unknown): string | undefined {
-  if (!isRecord(decoded) || !isRecord(decoded.params) || !isRecord(decoded.params._meta)) {
-    return undefined;
-  }
-  const bodyVer = decoded.params._meta[META_PROTOCOL_VERSION];
-  return typeof bodyVer === "string" ? bodyVer : undefined;
 }
 
 // The Streamable HTTP binding mirrors params.name or params.uri into
@@ -146,13 +137,6 @@ function methodHeaderProblem(hdr: string | null, bodyMethod: unknown, strict: bo
   return hdr === bodyMethod ? null : "MCP-Method header disagrees with body method";
 }
 
-function versionHeaderProblem(hdr: string | null, decoded: unknown): string | null {
-  const bodyVer = readMetaProtocolVersion(decoded);
-  return hdr !== null && bodyVer !== undefined && bodyVer !== hdr
-    ? "MCP-Protocol-Version disagrees with _meta"
-    : null;
-}
-
 function nameHeaderProblem(hdr: string | null, body: BodyShape, strict: boolean): string | null {
   if (typeof body.method !== "string" || !Object.hasOwn(NAME_FIELDS, body.method)) {
     return null;
@@ -179,7 +163,6 @@ function checkStatelessHeaders(req: Request, decoded: unknown): Response | null 
   const strict = protoHdr === REVISION_2026_07_28 && body.isRequest;
   const problem =
     methodHeaderProblem(methodHdr, body.method, strict) ??
-    versionHeaderProblem(protoHdr, decoded) ??
     nameHeaderProblem(req.headers.get("Mcp-Name"), body, strict);
   return problem === null
     ? null
@@ -296,6 +279,10 @@ export class StreamableHttpHandler {
     } catch {
       return jsonResponse(400, rpcError(null, PARSE_ERROR, "Parse error"));
     }
+    const era = httpEra(this.server, req.headers.get("MCP-Protocol-Version"), decoded);
+    if (era.refusal) {
+      return jsonResponse(400, era.refusal);
+    }
     const mismatch = checkStatelessHeaders(req, decoded);
     if (mismatch !== null) {
       return mismatch;
@@ -304,12 +291,11 @@ export class StreamableHttpHandler {
     if (sess.err !== null) {
       return sess.err;
     }
-    const stateless = req.headers.get("MCP-Protocol-Version") === REVISION_2026_07_28;
-    const refusal = metaRefusal(this.server, decoded, stateless);
+    const refusal = metaRefusal(this.server, decoded, era.hint);
     if (refusal !== null) {
       return jsonResponse(400, refusal, sess.headers);
     }
-    const rpcResp = await this.server.handleRequest(decoded, { stateless });
+    const rpcResp = await this.server.handleRequest(decoded, era.hint);
     if (rpcResp === null) {
       return new Response(null, { status: 202, headers: sess.headers });
     }
@@ -369,6 +355,9 @@ export class HttpClientTransport {
   readonly bearerToken?: string;
   readonly protocolVersion: McpRevision | null;
   sessionId: string | null = null;
+  // negotiatedVersion is the revision an initialize settled on; later
+  // requests name it in MCP-Protocol-Version instead of protocolVersion.
+  negotiatedVersion: string | null = null;
   private readonly extraHeaders: Readonly<Record<string, string>>;
   private readonly fetchFn: FetchLike;
 
@@ -393,8 +382,11 @@ export class HttpClientTransport {
     if (this.sessionId) {
       hdrs["Mcp-Session-Id"] = this.sessionId;
     }
-    if (this.protocolVersion === REVISION_2026_07_28) {
-      hdrs["MCP-Protocol-Version"] = REVISION_2026_07_28;
+    const version = this.headerVersion(payload.method);
+    if (version !== null) {
+      hdrs["MCP-Protocol-Version"] = version;
+    }
+    if (version === REVISION_2026_07_28) {
       hdrs["MCP-Method"] = payload.method;
       const name = targetName(payload.method, payload.params);
       if (name !== undefined) {
@@ -427,6 +419,20 @@ export class HttpClientTransport {
     if (!isRecord(decoded)) {
       throw new JsonRpcError(INVALID_REQUEST, "Invalid JSON-RPC response envelope");
     }
+    if (payload.method === "initialize" && isRecord(decoded.result)) {
+      const negotiated = decoded.result.protocolVersion;
+      this.negotiatedVersion = typeof negotiated === "string" ? negotiated : null;
+    }
     return decoded as unknown as JsonRpcResponse;
   };
+
+  // headerVersion is the MCP-Protocol-Version a request carries: none on
+  // the handshake-era initialize, which negotiates it, and none when the
+  // caller turned the header off.
+  private headerVersion(method: string): string | null {
+    if (this.protocolVersion === null || method === "initialize") {
+      return null;
+    }
+    return this.negotiatedVersion ?? this.protocolVersion;
+  }
 }
