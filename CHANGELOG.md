@@ -14,6 +14,49 @@ release stream with its first signed tag.
 
 ## [Unreleased]
 
+### Added
+
+- **RFC 9207 authorization-response issuer check**:
+  `validateAuthorizationResponseIssuer(iss, metadata)` compares `iss` with
+  the authorization server's issuer by exact string comparison and refuses a
+  missing `iss` when the server advertised
+  `authorization_response_iss_parameter_supported`, which
+  `AuthorizationServerMetadata` now exposes as
+  `authorizationResponseIssParameterSupported`.
+
+### Changed
+
+- **Stateless requests must carry their `_meta`** (MCP `2026-07-28`): a request
+  without `io.modelcontextprotocol/protocolVersion` and
+  `io.modelcontextprotocol/clientCapabilities` is refused with `-32602` (HTTP
+  `400`). Handshake-era requests are still answered while the server declares
+  an older revision in `supportedVersions`. `McpClient` now sends both keys on
+  every request except `initialize`.
+- **Every stateless result carries `resultType: "complete"`** and
+  `io.modelcontextprotocol/serverInfo` in `_meta`; `server/discover` no longer
+  returns the undefined `resultType: "discover"`.
+- **Removed methods answer `-32601`** (`initialize`, `ping`,
+  `logging/setLevel`, `resources/subscribe`, `resources/unsubscribe`) on a
+  `2026-07-28` server whose `supportedVersions` lists no handshake-era revision.
+- **SEP-2549 cache hints on `server/discover` and `resources/read`**, and a
+  default of `ttlMs: 0`, `cacheScope: "private"` when no `CacheHints` are
+  configured.
+- **`registerTool` refuses tool names** outside 1-128 characters of
+  `A-Z a-z 0-9 _ - .`.
+- **Streamable HTTP header validation**: on `2026-07-28` requests,
+  `StreamableHttpHandler` requires `MCP-Method`, and `Mcp-Name` for
+  `tools/call`, `prompts/get` and `resources/read`, compares them with the body
+  (decoding the `=?base64?...?=` sentinel) and answers a mismatch with `-32020`
+  (HTTP `400`). `HttpClientTransport` now sends `Mcp-Name`.
+- **Origin is validated by default**: without an `OriginGuard`, a request whose
+  `Origin` does not name a loopback host is refused with `403`.
+
+### Fixed
+
+- **Authorization Server Metadata issuer comparison is exact** (RFC 8414
+  section 3.3): `validateAuthorizationServerMetadata` no longer trims trailing
+  slashes before comparing with the expected issuer.
+
 ## [0.0.10] - 2026-11-13
 
 ### Added
