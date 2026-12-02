@@ -4,6 +4,7 @@
 import { randomBytes } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { httpEra, metaRefusal } from "./conformance.ts";
+import { decodeHeaderValue, NAME_FIELDS, targetName } from "./http_shared.ts";
 import { buildBearerChallenge } from "./oauth.ts";
 import { loopbackOriginOrAbsent } from "./origin.ts";
 import type { McpServer, OriginGuard } from "./server.ts";
@@ -11,19 +12,26 @@ import {
   HEADER_MISMATCH,
   INVALID_REQUEST,
   isRecord,
-  JsonRpcError,
-  type JsonRpcRequest,
-  type JsonRpcResponse,
-  type McpRevision,
   METHOD_NOT_FOUND,
   PARSE_ERROR,
   REVISION_2026_07_28,
   rpcError,
 } from "./types.ts";
 
+/**
+ * Decides whether a bearer token is valid for this resource server; it should check the
+ * audience (RFC 8707) as well as the signature or introspection result.
+ */
 export type BearerValidator = (token: string) => Promise<boolean> | boolean;
+/** The shape of the WHATWG `fetch` function, used both to serve and to send requests. */
 export type FetchLike = (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
 
+/**
+ * Options for {@link StreamableHttpHandler}: an `originGuard` (default: the server's, else
+ * loopback only), a `bearerValidator` that turns on authentication, the `resourceMetadataUrl`
+ * and `requiredScope` its 401 challenge names, and `Mcp-Session-Id` handling (`enableSessions`,
+ * default on for handshake-era servers; `requireSession`).
+ */
 export interface StreamableHttpOptions {
   readonly originGuard?: OriginGuard;
   readonly bearerValidator?: BearerValidator;
@@ -63,59 +71,6 @@ function readRequestId(decoded: unknown): string | number | null {
   return typeof rawId === "string" || typeof rawId === "number" ? rawId : null;
 }
 
-// The Streamable HTTP binding mirrors params.name or params.uri into
-// Mcp-Name for these methods.
-const NAME_FIELDS: Readonly<Record<string, string>> = {
-  "tools/call": "name",
-  "prompts/get": "name",
-  "resources/read": "uri",
-};
-
-function targetName(method: unknown, params: unknown): string | undefined {
-  if (typeof method !== "string" || !Object.hasOwn(NAME_FIELDS, method) || !isRecord(params)) {
-    return undefined;
-  }
-  const val = params[NAME_FIELDS[method]];
-  return typeof val === "string" && val !== "" ? val : undefined;
-}
-
-const SENTINEL_PREFIX = "=?base64?";
-const SENTINEL_SUFFIX = "?=";
-
-function isSentinel(v: string): boolean {
-  return v.startsWith(SENTINEL_PREFIX) && v.endsWith(SENTINEL_SUFFIX);
-}
-
-// headerSafe reports whether v can travel as a plain RFC 9110 field value:
-// visible ASCII, space and tab, no leading or trailing whitespace, and not
-// mistakable for the Base64 sentinel.
-function headerSafe(v: string): boolean {
-  if (isSentinel(v) || /^[ \t]|[ \t]$/.test(v)) {
-    return false;
-  }
-  return /^[\x20-\x7e\t]*$/.test(v);
-}
-
-function encodeHeaderValue(v: string): string {
-  return headerSafe(v)
-    ? v
-    : `${SENTINEL_PREFIX}${Buffer.from(v, "utf8").toString("base64")}${SENTINEL_SUFFIX}`;
-}
-
-function decodeHeaderValue(v: string): string | null {
-  if (!isSentinel(v)) {
-    return v;
-  }
-  const body = v.slice(SENTINEL_PREFIX.length, v.length - SENTINEL_SUFFIX.length);
-  if (body.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(body)) {
-    return null;
-  }
-  try {
-    return new TextDecoder("utf-8", { fatal: true }).decode(Buffer.from(body, "base64"));
-  } catch {
-    return null;
-  }
-}
 
 interface BodyShape {
   readonly method: unknown;
@@ -181,7 +136,16 @@ function nodeRequestHeaders(req: IncomingMessage): Headers {
   return headers;
 }
 
+/**
+ * Serves an {@link McpServer} over Streamable HTTP as a `fetch` handler or a `node:http`
+ * listener. Each POST is checked in order: Origin (403), bearer token (401 with an RFC 6750 /
+ * RFC 9728 challenge), method (405 for anything but POST), JSON (400, -32700), the
+ * `MCP-Protocol-Version` rules (400, -32020 or -32022), the mirrored `MCP-Method` and
+ * `Mcp-Name` headers (400, -32020), the session (404), and the request `_meta` (400, -32602).
+ * An unknown method on a 2026-07-28 server is 404; a notification is 202.
+ */
 export class StreamableHttpHandler {
+  /** The server requests are dispatched to. */
   readonly server: McpServer;
   private readonly originGuard?: OriginGuard;
   private readonly bearerValidator?: BearerValidator;
@@ -191,6 +155,10 @@ export class StreamableHttpHandler {
   private readonly requireSession: boolean;
   private readonly sessions = new Set<string>();
 
+  /**
+   * @param server - the server to expose
+   * @param options - origin, authentication and session settings
+   */
   constructor(server: McpServer, options?: StreamableHttpOptions) {
     this.server = server;
     this.originGuard = options?.originGuard ?? server.originGuard;
@@ -264,6 +232,12 @@ export class StreamableHttpHandler {
     return null;
   }
 
+  /**
+   * Handles one HTTP request.
+   * @param input - a `Request`, or a URL with `init`
+   * @param init - request options when `input` is a URL
+   * @returns the HTTP response
+   */
   readonly fetch: FetchLike = async (
     input: string | URL | Request,
     init?: RequestInit,
@@ -304,6 +278,10 @@ export class StreamableHttpHandler {
     return jsonResponse(isUnknownOn2026 ? 404 : 200, rpcResp, sess.headers);
   };
 
+  /**
+   * @returns a `node:http` request listener that adapts Node requests to {@link
+   * StreamableHttpHandler.fetch}.
+   */
   toNodeListener(): (req: IncomingMessage, res: ServerResponse) => Promise<void> {
     return async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
       const chunks: Buffer[] = [];
@@ -328,6 +306,7 @@ export class StreamableHttpHandler {
     };
   }
 
+  /** @returns an unstarted `node:http` server; call `listen` on it. */
   createNodeServer(): Server {
     const listener = this.toNodeListener();
     return createServer((req, res) => {
@@ -336,103 +315,13 @@ export class StreamableHttpHandler {
   }
 }
 
+/**
+ * Shorthand for `new StreamableHttpHandler(server, options).fetch`.
+ * @returns the fetch handler
+ */
 export function createFetchHandler(
   server: McpServer,
   options?: StreamableHttpOptions,
 ): FetchLike {
   return new StreamableHttpHandler(server, options).fetch;
-}
-
-export interface HttpTransportOptions {
-  readonly bearerToken?: string;
-  readonly protocolVersion?: McpRevision | null;
-  readonly headers?: Readonly<Record<string, string>>;
-  readonly fetchFn?: FetchLike;
-}
-
-export class HttpClientTransport {
-  readonly endpoint: string;
-  readonly bearerToken?: string;
-  readonly protocolVersion: McpRevision | null;
-  sessionId: string | null = null;
-  // negotiatedVersion is the revision an initialize settled on; later
-  // requests name it in MCP-Protocol-Version instead of protocolVersion.
-  negotiatedVersion: string | null = null;
-  private readonly extraHeaders: Readonly<Record<string, string>>;
-  private readonly fetchFn: FetchLike;
-
-  constructor(endpoint: string, options?: HttpTransportOptions) {
-    this.endpoint = endpoint;
-    this.bearerToken = options?.bearerToken;
-    this.protocolVersion =
-      options?.protocolVersion === undefined ? REVISION_2026_07_28 : options.protocolVersion;
-    this.extraHeaders = options?.headers ?? {};
-    this.fetchFn = options?.fetchFn ?? fetch;
-  }
-
-  readonly send = async (payload: JsonRpcRequest): Promise<JsonRpcResponse | null> => {
-    const hdrs: Record<string, string> = {
-      "Content-Type": "application/json",
-      Accept: "application/json, text/event-stream",
-      ...this.extraHeaders,
-    };
-    if (this.bearerToken) {
-      hdrs.Authorization = `Bearer ${this.bearerToken}`;
-    }
-    if (this.sessionId) {
-      hdrs["Mcp-Session-Id"] = this.sessionId;
-    }
-    const version = this.headerVersion(payload.method);
-    if (version !== null) {
-      hdrs["MCP-Protocol-Version"] = version;
-    }
-    if (version === REVISION_2026_07_28) {
-      hdrs["MCP-Method"] = payload.method;
-      const name = targetName(payload.method, payload.params);
-      if (name !== undefined) {
-        hdrs["Mcp-Name"] = encodeHeaderValue(name);
-      }
-    }
-    const resp = await this.fetchFn(this.endpoint, {
-      method: "POST",
-      headers: hdrs,
-      body: JSON.stringify(payload),
-    });
-    const sid = resp.headers.get("Mcp-Session-Id");
-    if (sid) {
-      this.sessionId = sid;
-    }
-    if (resp.status === 202 || resp.status === 204) {
-      return null;
-    }
-    const text = await resp.text();
-    if (text.trim() === "") {
-      if (resp.status >= 400) {
-        throw new JsonRpcError(INVALID_REQUEST, `HTTP ${resp.status}`, {
-          status: resp.status,
-          wwwAuthenticate: resp.headers.get("WWW-Authenticate"),
-        });
-      }
-      return null;
-    }
-    const decoded: unknown = JSON.parse(text);
-    if (!isRecord(decoded)) {
-      throw new JsonRpcError(INVALID_REQUEST, "Invalid JSON-RPC response envelope");
-    }
-    if (payload.method === "initialize" && isRecord(decoded.result)) {
-      const negotiated = decoded.result.protocolVersion;
-      this.negotiatedVersion = typeof negotiated === "string" ? negotiated : null;
-    }
-    return decoded as unknown as JsonRpcResponse;
-  };
-
-  // headerVersion is the MCP-Protocol-Version a request carries: none on
-  // the handshake-era initialize, which negotiates it, and none when the
-  // caller turned the header off.
-  private headerVersion(method: string): string | null {
-    if (this.protocolVersion === null || method === "initialize") {
-      return null;
-    }
-    return this.negotiatedVersion ?? this.protocolVersion;
-  }
 }

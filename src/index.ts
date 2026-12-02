@@ -32,12 +32,11 @@ export {
   type TransportCallable,
   type TransportObject,
 } from "./client.ts";
+export { HttpClientTransport, type HttpTransportOptions } from "./http_client.ts";
 export {
   type BearerValidator,
   createFetchHandler,
   type FetchLike,
-  HttpClientTransport,
-  type HttpTransportOptions,
   StreamableHttpHandler,
   type StreamableHttpOptions,
 } from "./http_transport.ts";

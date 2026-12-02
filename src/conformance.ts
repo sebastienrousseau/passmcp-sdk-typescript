@@ -27,11 +27,13 @@ import {
   UNSUPPORTED_PROTOCOL_VERSION,
 } from "./types.ts";
 
+/** The part of a server the envelope rules read: its revision and the revisions it declares. */
 export interface RevisionView {
   readonly revision: McpRevision;
   readonly supportedVersions: readonly McpRevision[];
 }
 
+/** @returns whether the server also declares a handshake-era revision, which makes it dual-era. */
 export function servesHandshakeEra(view: RevisionView): boolean {
   return view.supportedVersions.some((v) => v !== REVISION_2026_07_28);
 }
@@ -46,6 +48,12 @@ const REMOVED_METHODS: ReadonlySet<string> = new Set([
   "resources/unsubscribe",
 ]);
 
+/**
+ * Methods 2026-07-28 removed (`initialize`, `ping`, `logging/setLevel`, `resources/subscribe`,
+ * `resources/unsubscribe`). A server answers them only while it declares a handshake-era
+ * revision in `supportedVersions`; otherwise they are -32601.
+ * @returns whether `method` is removed for this server
+ */
 export function isRemovedMethod(view: RevisionView, method: string): boolean {
   return (
     view.revision === REVISION_2026_07_28 &&
@@ -63,14 +71,26 @@ function hasStatelessMeta(params: unknown): boolean {
   return Object.hasOwn(meta, META_PROTOCOL_VERSION) || Object.hasOwn(meta, META_CLIENT_CAPABILITIES);
 }
 
-// EraHint is what the transport knows about the conversation a request
-// belongs to: stateless when it declared 2026-07-28 (the HTTP header), and
-// legacy when the client opened it with initialize.
+/**
+ * What the transport knows about the conversation a request belongs to: `stateless` when it
+ * declared 2026-07-28 (the HTTP header), and `legacy` when the client opened it with
+ * `initialize`.
+ */
 export interface EraHint {
   readonly stateless?: boolean;
   readonly legacy?: boolean;
 }
 
+/**
+ * Decides whether a request is served under the 2026-07-28 stateless rules. On a 2026-07-28
+ * server it is, unless the server is dual-era and the request carries no stateless `_meta` and
+ * is either `initialize` or part of a conversation opened by one.
+ * @param view - the server's revisions
+ * @param method - the request method
+ * @param params - the request params
+ * @param hint - what the transport knows
+ * @returns true for a stateless request
+ */
 export function isStatelessRequest(
   view: RevisionView,
   method: string,
@@ -86,6 +106,10 @@ export function isStatelessRequest(
   return method !== "initialize" && hint.legacy !== true;
 }
 
+/**
+ * @returns the required `_meta` keys (protocol version, client capabilities) that `params`
+ * lacks or carries with the wrong type.
+ */
 export function missingRequestMeta(params: unknown): string[] {
   const meta = requestMeta(params);
   const missing: string[] = [];
@@ -99,12 +123,19 @@ export function missingRequestMeta(params: unknown): string[] {
   return missing;
 }
 
+/** @returns the request id when it is a string or number, otherwise null. */
 export function rpcIdOf(req: Record<string, unknown>): string | number | null {
   return typeof req.id === "string" || typeof req.id === "number" ? req.id : null;
 }
 
-// unsupportedVersion is the -32022 error for a protocol version the server
-// does not implement, listing the versions it does.
+/**
+ * Builds the -32022 error for a protocol version the server does not implement, listing the
+ * versions it does.
+ * @param view - the server's revisions
+ * @param id - the request id
+ * @param requested - the version the client asked for
+ * @returns the error response
+ */
 export function unsupportedVersion(
   view: RevisionView,
   id: string | number | null,
@@ -120,10 +151,15 @@ function isSupportedVersion(view: RevisionView, version: string): boolean {
   return (view.supportedVersions as readonly string[]).includes(version);
 }
 
-// metaRefusal is the answer to a stateless request whose _meta lacks a
-// required key (-32602) or names a version the server does not implement
-// (-32022), or null when the request is not refused. Envelope errors and
-// notifications are left to the ordinary dispatch path.
+/**
+ * The answer to a stateless request whose `_meta` lacks a required key (-32602) or names a
+ * version the server does not implement (-32022). Envelope errors and notifications are left to
+ * the ordinary dispatch path.
+ * @param view - the server's revisions
+ * @param req - the decoded request
+ * @param hint - what the transport knows
+ * @returns the error response, or null when the request is not refused
+ */
 export function metaRefusal(
   view: RevisionView,
   req: unknown,
@@ -149,17 +185,24 @@ export function metaRefusal(
   return isSupportedVersion(view, version) ? null : unsupportedVersion(view, id, version);
 }
 
-// HttpEra is the outcome of the MCP-Protocol-Version header check: either a
-// refusal (always HTTP 400) or the era hint the request is served under.
+/**
+ * The outcome of the `MCP-Protocol-Version` header check: either a refusal (always HTTP 400) or
+ * the era hint the request is served under.
+ */
 export type HttpEra =
   | { readonly refusal: JsonRpcResponse; readonly hint?: undefined }
   | { readonly refusal?: undefined; readonly hint: EraHint };
 
-// httpEra applies the Streamable HTTP version-header rules. Every POST
-// carries MCP-Protocol-Version except the handshake-era initialize, which
-// negotiates it; this server supports no client older than 2025-06-18, so a
-// missing header is refused with -32020. An unsupported version is -32022,
-// and a header that disagrees with _meta is -32020.
+/**
+ * Applies the Streamable HTTP version-header rules. Every POST carries `MCP-Protocol-Version`
+ * except the handshake-era `initialize`, which negotiates it; this server supports no client
+ * older than 2025-06-18, so a missing header is refused with -32020. An unsupported version is
+ * -32022, and a header that disagrees with `_meta` is -32020.
+ * @param view - the server's revisions
+ * @param header - the header value, or null when absent
+ * @param decoded - the decoded body
+ * @returns the refusal or the era hint
+ */
 export function httpEra(view: RevisionView, header: string | null, decoded: unknown): HttpEra {
   if (!isRecord(decoded) || typeof decoded.method !== "string") {
     return { hint: {} };
@@ -183,9 +226,14 @@ export function httpEra(view: RevisionView, header: string | null, decoded: unkn
   return { hint: { stateless, legacy: !stateless } };
 }
 
-// completeResult stamps a stateless result with the resultType every
-// 2026-07-28 result carries, and the serverInfo servers SHOULD put in each
-// result's _meta. A handler that already chose a resultType keeps it.
+/**
+ * Stamps a stateless result with the `resultType` every 2026-07-28 result carries, and the
+ * `serverInfo` servers SHOULD put in each result's `_meta`. A handler that already chose a
+ * `resultType` keeps it.
+ * @param result - the handler's result
+ * @param serverInfo - the server's name and version
+ * @returns the stamped result
+ */
 export function completeResult(
   result: Record<string, unknown>,
   serverInfo: Readonly<Record<string, string>>,
@@ -202,6 +250,10 @@ export function completeResult(
 // clients, gateways and the Mcp-Name header carry them unchanged.
 const TOOL_NAME_RE = /^[A-Za-z0-9_.-]{1,128}$/;
 
+/**
+ * Checks a tool name is 1-128 characters of `A-Z a-z 0-9 _ - .`.
+ * @throws Error when it is not
+ */
 export function assertToolName(name: string): void {
   if (!TOOL_NAME_RE.test(name)) {
     throw new Error(
@@ -210,6 +262,7 @@ export function assertToolName(name: string): void {
   }
 }
 
+/** @returns the parsed JSON, or undefined when `raw` is not UTF-8 JSON. */
 export function decodeJsonOrUndefined(raw: string | Uint8Array): unknown {
   try {
     const text =

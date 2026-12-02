@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Sebastien Rousseau <sebastian.rousseau@gmail.com>
 // SPDX-License-Identifier: Apache-2.0
 
-import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import type { Server } from "node:http";
 import {
   assertToolName,
   completeResult,
@@ -14,7 +14,21 @@ import {
   rpcIdOf,
 } from "./conformance.ts";
 import { OriginGuard, type OriginGuardOptions, loopbackOriginOrAbsent } from "./origin.ts";
-import { CacheHints, type CacheHintsInit, type CacheScope, validateObjectSchema } from "./schema.ts";
+import type {
+  HandleRequestOptions,
+  McpServerOptions,
+  PromptHandler,
+  ResourceHandler,
+  ToolHandler,
+} from "./server_types.ts";
+import { nodePostServer } from "./http_shared.ts";
+import {
+  CacheHints,
+  type CacheHintsInit,
+  type CacheScope,
+  validateObjectSchema,
+  validatePromptArguments,
+} from "./schema.ts";
 import {
   formatPromptOutput,
   formatResourceOutput,
@@ -31,10 +45,8 @@ import {
   METHOD_NOT_FOUND,
   PARSE_ERROR,
   type Prompt,
-  type PromptMessage,
   promptToWire,
   type Resource,
-  type ResourceContent,
   type ResourceTemplate,
   resourceToWire,
   REVISION_2026_07_28,
@@ -43,83 +55,44 @@ import {
   SUPPORTED_REVISIONS,
   templateToWire,
   type Tool,
-  type ToolCallOutput,
   toolToWire,
 } from "./types.ts";
 
 export { CacheHints, type CacheHintsInit, type CacheScope, OriginGuard, type OriginGuardOptions };
+export type {
+  HandleRequestOptions,
+  McpServerOptions,
+  PromptHandler,
+  ResourceHandler,
+  ToolHandler,
+} from "./server_types.ts";
 
-export type ToolHandler = (
-  args: Record<string, unknown>,
-) =>
-  | Promise<ToolCallOutput | Record<string, unknown> | string>
-  | ToolCallOutput
-  | Record<string, unknown>
-  | string;
-
-export type ResourceHandler = (
-  uri: string,
-) =>
-  | Promise<ResourceContent | readonly ResourceContent[] | string>
-  | ResourceContent
-  | readonly ResourceContent[]
-  | string;
-
-export type PromptHandler = (
-  args: Record<string, string>,
-) =>
-  | Promise<readonly PromptMessage[] | Record<string, unknown> | string>
-  | readonly PromptMessage[]
-  | Record<string, unknown>
-  | string;
-
-export interface McpServerOptions {
-  readonly name: string;
-  readonly version: string;
-  readonly revision?: McpRevision;
-  readonly cacheHints?: CacheHints;
-  readonly originGuard?: OriginGuard;
-  readonly instructions?: string;
-  readonly supportedVersions?: readonly McpRevision[];
-}
-
-function validatePromptArguments(prompt: Prompt, rawArgs: unknown): Record<string, string> {
-  if (!isRecord(rawArgs)) {
-    throw new JsonRpcError(INVALID_PARAMS, "Invalid params: arguments must be an object");
-  }
-  const args: Record<string, string> = {};
-  for (const [k, v] of Object.entries(rawArgs)) {
-    if (typeof v !== "string") {
-      throw new JsonRpcError(INVALID_PARAMS, `Prompt argument "${k}" must be a string`);
-    }
-    args[k] = v;
-  }
-  const declared = prompt.arguments ?? [];
-  for (const arg of declared) {
-    const missing = !Object.hasOwn(args, arg.name) || args[arg.name].trim() === "";
-    if (arg.required && missing) {
-      throw new JsonRpcError(INVALID_PARAMS, `Missing required prompt argument: ${arg.name}`, {
-        argument: arg.name,
-      });
-    }
-  }
-  return args;
-}
 
 const NO_CACHE = new CacheHints(0, "private");
 
-// HandleRequestOptions carries what the transport knows about the
-// conversation (see EraHint). Without options the server assumes a single
-// connection (stdio) and remembers whether it opened with initialize.
-export interface HandleRequestOptions extends EraHint {}
 
+/**
+ * An MCP server. Register tools, resources, templates and prompts, then serve it with {@link
+ * serveStdio}, {@link StreamableHttpHandler} or {@link McpServer.createHttpServer}.
+ * Capabilities follow from what is registered: a method whose capability is not declared
+ * answers -32601. On 2026-07-28 it applies the stateless envelope rules (per-request `_meta`,
+ * `resultType`, `serverInfo`, cache hints) and, while it declares an older revision, also
+ * serves clients that open with `initialize`.
+ */
 export class McpServer {
+  /** The server name reported in `serverInfo`. */
   readonly name: string;
+  /** The server version reported in `serverInfo`. */
   readonly version: string;
+  /** The revision the server speaks. */
   readonly revision: McpRevision;
+  /** The SEP-2549 hints stated on lists, discover and reads; unset means 0 ms, private. */
   readonly cacheHints?: CacheHints;
+  /** The Origin allowlist for HTTP; unset accepts only loopback origins or none. */
   readonly originGuard?: OriginGuard;
+  /** Instructions returned by `initialize`, if any. */
   readonly instructions?: string;
+  /** The revisions the server declares; an older one makes it dual-era. */
   readonly supportedVersions: readonly McpRevision[];
 
   private readonly tools = new Map<string, { tool: Tool; handler: ToolHandler }>();
@@ -128,6 +101,10 @@ export class McpServer {
   private readonly prompts = new Map<string, { prompt: Prompt; handler: PromptHandler }>();
   private legacyOpened = false;
 
+  /**
+   * @param options - see {@link McpServerOptions}
+   * @throws Error when the name or version is empty or the revision is unknown
+   */
   constructor(options: McpServerOptions) {
     if (options.name.trim() === "" || options.version.trim() === "") {
       throw new Error("McpServer name and version must be non-empty");
@@ -147,11 +124,21 @@ export class McpServer {
       (rev === REVISION_2026_07_28 ? [...SUPPORTED_REVISIONS] : [rev]);
   }
 
+  /**
+   * Registers a tool, replacing one of the same name.
+   * @param tool - its definition
+   * @param handler - what runs on `tools/call`
+   * @throws Error when the name is not 1-128 characters of `A-Z a-z 0-9 _ - .`
+   */
   registerTool(tool: Tool, handler: ToolHandler): void {
     assertToolName(tool.name);
     this.tools.set(tool.name, { tool, handler });
   }
 
+  /**
+   * Registers a resource, replacing one with the same URI.
+   * @throws Error when the URI or name is empty
+   */
   registerResource(resource: Resource, handler: ResourceHandler): void {
     if (resource.uri.trim() === "" || resource.name.trim() === "") {
       throw new Error("Resource.uri and Resource.name must be non-empty");
@@ -159,6 +146,10 @@ export class McpServer {
     this.resources.set(resource.uri, { resource, handler });
   }
 
+  /**
+   * Registers a resource template listed by `resources/templates/list`.
+   * @throws Error when the template or name is empty
+   */
   registerResourceTemplate(template: ResourceTemplate): void {
     if (template.uriTemplate.trim() === "" || template.name.trim() === "") {
       throw new Error("ResourceTemplate.uriTemplate and name must be non-empty");
@@ -166,6 +157,10 @@ export class McpServer {
     this.templates.set(template.uriTemplate, template);
   }
 
+  /**
+   * Registers a prompt, replacing one of the same name.
+   * @throws Error when the name is empty
+   */
   registerPrompt(prompt: Prompt, handler: PromptHandler): void {
     if (prompt.name.trim() === "") {
       throw new Error("Prompt.name must be non-empty");
@@ -173,6 +168,10 @@ export class McpServer {
     this.prompts.set(prompt.name, { prompt, handler });
   }
 
+  /**
+   * @returns the capabilities derived from what is registered: `tools`, `resources` (resources
+   * or templates) and `prompts`.
+   */
   capabilities(): Record<string, Record<string, never>> {
     const caps: Record<string, Record<string, never>> = {};
     if (this.tools.size > 0) {
@@ -383,6 +382,12 @@ export class McpServer {
     }
   }
 
+  /**
+   * Answers one decoded JSON-RPC message.
+   * @param req - the decoded message
+   * @param options - what the transport knows; omit on a single connection (stdio)
+   * @returns the response, or null for a notification
+   */
   async handleRequest(
     req: unknown,
     options?: HandleRequestOptions,
@@ -423,6 +428,10 @@ export class McpServer {
     }
   }
 
+  /**
+   * Answers one JSON-RPC message given as text or UTF-8 bytes, on a single connection (stdio).
+   * @returns the response JSON, or null for a notification; invalid JSON gets a -32700 response
+   */
   async handleJson(raw: string | Uint8Array): Promise<string | null> {
     let decoded: unknown;
     try {
@@ -436,9 +445,15 @@ export class McpServer {
     return response !== null ? JSON.stringify(response) : null;
   }
 
-  // handleHttp serves one Streamable HTTP POST body. protocolVersion is the
-  // request's MCP-Protocol-Version header; it is required on every request
-  // but a handshake-era initialize.
+  /**
+   * Serves one Streamable HTTP POST body, applying the Origin rule and the version-header rules
+   * (`protocolVersion` is the request's `MCP-Protocol-Version` header; required on every
+   * request but a handshake-era `initialize`). Prefer {@link StreamableHttpHandler}, which also
+   * checks the mirrored headers, sessions and bearer tokens.
+   * @param raw - the body
+   * @param options - the Origin and MCP-Protocol-Version headers
+   * @returns the HTTP status (200, 202, 400 or 403) and body
+   */
   async handleHttp(
     raw: string | Uint8Array,
     options?: { readonly origin?: string | null; readonly protocolVersion?: string | null },
@@ -467,31 +482,11 @@ export class McpServer {
       : { status: 200, body: JSON.stringify(response) };
   }
 
+  /**
+   * @returns an unstarted `node:http` server that answers POSTs through {@link
+   * McpServer.handleHttp} and anything else with 405.
+   */
   createHttpServer(): Server {
-    return createServer(async (req: IncomingMessage, res: ServerResponse) => {
-      if (req.method !== "POST") {
-        res.writeHead(405, { Allow: "POST", "Content-Type": "application/json" });
-        res.end(JSON.stringify(rpcError(null, INVALID_REQUEST, "Method Not Allowed")));
-        return;
-      }
-      const chunks: Buffer[] = [];
-      for await (const chunk of req) {
-        chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as Uint8Array));
-      }
-      const originHeader = Array.isArray(req.headers.origin)
-        ? req.headers.origin[0]
-        : req.headers.origin;
-      const versionHeader = req.headers["mcp-protocol-version"];
-      const out = await this.handleHttp(Buffer.concat(chunks), {
-        origin: originHeader,
-        protocolVersion: Array.isArray(versionHeader) ? versionHeader[0] : versionHeader,
-      });
-      if (out.body === null) {
-        res.writeHead(out.status).end();
-        return;
-      }
-      res.writeHead(out.status, { "Content-Type": "application/json" });
-      res.end(out.body);
-    });
+    return nodePostServer((raw, headers) => this.handleHttp(raw, headers));
   }
 }

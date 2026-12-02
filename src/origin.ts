@@ -21,14 +21,29 @@ function normalizeOrigin(origin: string): string {
   return parsed.origin;
 }
 
+/**
+ * Options for {@link OriginGuard}: `allowMissingOrigin` (default true) accepts a request
+ * without an `Origin` header, as non-browser clients send.
+ */
 export interface OriginGuardOptions {
   readonly allowMissingOrigin?: boolean;
 }
 
+/**
+ * An allowlist of HTTP origins, the defence Streamable HTTP servers MUST apply against DNS
+ * rebinding. Origins are normalised (scheme, host, port) before comparison; `null`, paths,
+ * queries and fragments are refused.
+ */
 export class OriginGuard {
   private readonly allowed: ReadonlySet<string>;
   private readonly allowMissing: boolean;
 
+  /**
+   * @param allowedOrigins - explicit http(s) origins, for example
+   * `https://app.example.com:8443`
+   * @param options - whether a missing Origin is accepted
+   * @throws Error when an allowed origin is not an explicit http(s) origin
+   */
   constructor(allowedOrigins: Iterable<string> = [], options?: OriginGuardOptions) {
     const normalized = new Set<string>();
     for (const item of allowedOrigins) {
@@ -38,6 +53,10 @@ export class OriginGuard {
     this.allowMissing = options?.allowMissingOrigin ?? true;
   }
 
+  /**
+   * @param origin - the request's Origin header, or undefined/null when absent
+   * @returns whether the request may proceed
+   */
   isAllowed(origin: string | undefined | null): boolean {
     if (origin === undefined || origin === null) {
       return this.allowMissing;
@@ -49,6 +68,10 @@ export class OriginGuard {
     }
   }
 
+  /**
+   * Like {@link OriginGuard.isAllowed}, but throws.
+   * @throws Error when the origin is refused
+   */
   check(origin: string | undefined | null): void {
     if (!this.isAllowed(origin)) {
       throw new Error(`Forbidden HTTP Origin: ${String(origin)}`);
@@ -64,6 +87,11 @@ export class OriginGuard {
 // an absent one (a non-browser client) is accepted.
 const LOOPBACK_HOSTS: ReadonlySet<string> = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
+/**
+ * The Origin rule a server applies when no {@link OriginGuard} is configured: an absent Origin
+ * is accepted, and a present one only when it names `localhost`, `127.0.0.1` or `[::1]`.
+ * @returns whether the request may proceed
+ */
 export function loopbackOriginOrAbsent(origin: string | undefined | null): boolean {
   if (origin === undefined || origin === null) {
     return true;

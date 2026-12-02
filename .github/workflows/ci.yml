@@ -60,6 +60,9 @@ jobs:
       - name: Type check (tsc, strict)
         run: make typecheck
 
+      - name: API reference (TSDoc on every public symbol)
+        run: make docs-check
+
       - name: REUSE compliance
         run: make reuse REUSE="${RUNNER_TEMP}/lint/bin/reuse"
 

@@ -41,6 +41,17 @@ release stream with its first signed tag.
   `make check` and CI run it unconditionally. It reported no errors once
   the Node.js types were declared in `tsconfig.json`.
 
+- **API reference in TSDoc**: every exported symbol in `src/` and every
+  public member of an exported class carries a TSDoc comment stating what
+  it does, its parameters, what it returns and what it throws. `make
+  docs-check` (`scripts/docs-check.mjs`, no dependency) fails on a public
+  symbol without one, and `make check` and CI run it. To stay within the
+  500-line file ceiling the attestation predicate types moved to
+  `attestation_types.ts`, `HttpClientTransport` to `http_client.ts`, the
+  shared header helpers and the `node:http` adapter to `http_shared.ts`, and
+  the server's handler and option types to `server_types.ts`; the package
+  exports are unchanged.
+
 ### Changed
 
 - **Stateless requests must carry their `_meta`** (MCP `2026-07-28`): a request

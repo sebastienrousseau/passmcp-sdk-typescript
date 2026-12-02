@@ -4,10 +4,10 @@
 NODE ?= node
 REUSE ?= reuse
 
-.PHONY: check build typecheck test fuzz lint reuse family lockstep example
+.PHONY: check build typecheck docs-check test fuzz lint reuse family lockstep example
 FUZZ_RUNS ?= 20000
 
-check: build lint typecheck reuse test example
+check: build lint typecheck docs-check reuse test example
 
 build:
 	$(NODE) --no-warnings=ExperimentalWarning scripts/build.mjs
@@ -21,6 +21,10 @@ node_modules/.package-lock.json: package-lock.json
 # Strict type check of src, test and examples (tsconfig.json), no output.
 typecheck: node_modules/.package-lock.json
 	npx --no-install tsc --project tsconfig.json
+
+# Every public symbol in src/ carries a TSDoc comment.
+docs-check:
+	$(NODE) scripts/docs-check.mjs
 
 test: node_modules/.package-lock.json
 	$(NODE) --test test/*.test.ts
