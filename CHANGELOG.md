@@ -23,6 +23,10 @@ release stream with its first signed tag.
   `authorization_response_iss_parameter_supported`, which
   `AuthorizationServerMetadata` now exposes as
   `authorizationResponseIssParameterSupported`.
+- **Release provenance**: each GitHub release attaches the source archive
+  and its SLSA build provenance bundle (`*.tar.gz.intoto.jsonl`); verify
+  with `gh attestation verify <archive> --owner sebastienrousseau`. The
+  release page's checksums now cover every attached asset.
 
 ### Changed
 
