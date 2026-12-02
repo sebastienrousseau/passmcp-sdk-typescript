@@ -55,3 +55,22 @@ export class OriginGuard {
     }
   }
 }
+
+// loopbackOriginOrAbsent is the Origin rule applied when no OriginGuard is
+// configured. Streamable HTTP servers MUST validate Origin against DNS
+// rebinding; a rebinding page's Origin (and Host) is the attacker's own
+// name, so comparing Origin with Host would not stop it. Without an explicit
+// allowlist a present Origin is accepted only when it names a loopback host;
+// an absent one (a non-browser client) is accepted.
+const LOOPBACK_HOSTS: ReadonlySet<string> = new Set(["localhost", "127.0.0.1", "[::1]"]);
+
+export function loopbackOriginOrAbsent(origin: string | undefined | null): boolean {
+  if (origin === undefined || origin === null) {
+    return true;
+  }
+  try {
+    return LOOPBACK_HOSTS.has(new URL(normalizeOrigin(origin)).hostname);
+  } catch {
+    return false;
+  }
+}

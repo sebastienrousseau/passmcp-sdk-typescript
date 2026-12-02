@@ -10,7 +10,7 @@ import {
   isStatelessRequest,
   metaRefusal,
 } from "./conformance.ts";
-import { OriginGuard, type OriginGuardOptions } from "./origin.ts";
+import { OriginGuard, type OriginGuardOptions, loopbackOriginOrAbsent } from "./origin.ts";
 import { CacheHints, type CacheHintsInit, type CacheScope, validateObjectSchema } from "./schema.ts";
 import {
   formatPromptOutput,
@@ -430,7 +430,10 @@ export class McpServer {
     raw: string | Uint8Array,
     options?: { readonly origin?: string | null },
   ): Promise<{ readonly status: number; readonly body: string | null }> {
-    if (this.originGuard !== undefined && !this.originGuard.isAllowed(options?.origin)) {
+    const originOk = this.originGuard
+      ? this.originGuard.isAllowed(options?.origin)
+      : loopbackOriginOrAbsent(options?.origin);
+    if (!originOk) {
       return {
         status: 403,
         body: JSON.stringify(rpcError(null, INVALID_REQUEST, "Forbidden Origin")),

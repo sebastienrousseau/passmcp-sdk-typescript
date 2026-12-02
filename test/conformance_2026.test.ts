@@ -213,3 +213,30 @@ test("Streamable HTTP decodes a base64 sentinel Mcp-Name before comparing", asyn
   );
   assert.equal(resp.status, 200);
 });
+
+test("without an OriginGuard only a loopback Origin is accepted", async () => {
+  const handler = new StreamableHttpHandler(buildServer());
+  const listBody = {
+    jsonrpc: "2.0",
+    id: 1,
+    method: "tools/list",
+    params: { _meta: STATELESS_META },
+  };
+  const hdrs = { ...HDR_2026, "Mcp-Method": "tools/list" };
+  const cases: Array<[string | undefined, number]> = [
+    ["https://passmcp-origin-probe.invalid", 403],
+    // A DNS-rebinding page shares its name with the Host header.
+    ["https://mcp.example.com", 403],
+    ["null", 403],
+    ["http://localhost:5173", 200],
+    ["http://127.0.0.1:8080", 200],
+    [undefined, 200],
+  ];
+  const srv = buildServer();
+  const raw = JSON.stringify(listBody);
+  for (const [origin, want] of cases) {
+    const headers = origin === undefined ? hdrs : { ...hdrs, Origin: origin };
+    assert.equal((await handler.fetch(post(headers, listBody))).status, want, origin);
+    assert.equal((await srv.handleHttp(raw, { origin })).status, want, origin);
+  }
+});

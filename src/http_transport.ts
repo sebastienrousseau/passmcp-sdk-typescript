@@ -5,6 +5,7 @@ import { randomBytes } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { metaRefusal } from "./conformance.ts";
 import { buildBearerChallenge } from "./oauth.ts";
+import { loopbackOriginOrAbsent } from "./origin.ts";
 import type { McpServer, OriginGuard } from "./server.ts";
 import {
   HEADER_MISMATCH,
@@ -261,7 +262,11 @@ export class StreamableHttpHandler {
   }
 
   private async preflight(req: Request): Promise<Response | null> {
-    if (this.originGuard !== undefined && !this.originGuard.isAllowed(req.headers.get("Origin"))) {
+    const origin = req.headers.get("Origin");
+    const originOk = this.originGuard
+      ? this.originGuard.isAllowed(origin)
+      : loopbackOriginOrAbsent(origin);
+    if (!originOk) {
       return jsonResponse(403, rpcError(null, INVALID_REQUEST, "Forbidden Origin"));
     }
     const authErr = await this.authenticate(req);
