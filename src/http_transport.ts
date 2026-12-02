@@ -110,28 +110,79 @@ function encodeHeaderValue(v: string): string {
     : `${SENTINEL_PREFIX}${Buffer.from(v, "utf8").toString("base64")}${SENTINEL_SUFFIX}`;
 }
 
+function decodeHeaderValue(v: string): string | null {
+  if (!isSentinel(v)) {
+    return v;
+  }
+  const body = v.slice(SENTINEL_PREFIX.length, v.length - SENTINEL_SUFFIX.length);
+  if (body.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(body)) {
+    return null;
+  }
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(Buffer.from(body, "base64"));
+  } catch {
+    return null;
+  }
+}
+
+interface BodyShape {
+  readonly method: unknown;
+  readonly params: unknown;
+  readonly isRequest: boolean;
+}
+
+function bodyShape(decoded: unknown): BodyShape {
+  if (!isRecord(decoded)) {
+    return { method: undefined, params: undefined, isRequest: false };
+  }
+  return { method: decoded.method, params: decoded.params, isRequest: Object.hasOwn(decoded, "id") };
+}
+
+function methodHeaderProblem(hdr: string | null, bodyMethod: unknown, strict: boolean): string | null {
+  if (hdr === null) {
+    return strict ? "MCP-Method header is missing" : null;
+  }
+  return hdr === bodyMethod ? null : "MCP-Method header disagrees with body method";
+}
+
+function versionHeaderProblem(hdr: string | null, decoded: unknown): string | null {
+  const bodyVer = readMetaProtocolVersion(decoded);
+  return hdr !== null && bodyVer !== undefined && bodyVer !== hdr
+    ? "MCP-Protocol-Version disagrees with _meta"
+    : null;
+}
+
+function nameHeaderProblem(hdr: string | null, body: BodyShape, strict: boolean): string | null {
+  if (typeof body.method !== "string" || !Object.hasOwn(NAME_FIELDS, body.method)) {
+    return null;
+  }
+  const bodyName = targetName(body.method, body.params);
+  if (hdr === null) {
+    return strict && bodyName !== undefined ? "Mcp-Name header is missing" : null;
+  }
+  return decodeHeaderValue(hdr) === bodyName ? null : "Mcp-Name header disagrees with body";
+}
+
+// checkStatelessHeaders validates the headers the 2026-07-28 binding
+// mirrors from the body. A request declaring 2026-07-28 must carry
+// MCP-Method, and Mcp-Name for tools/call, prompts/get and resources/read;
+// any mirrored header present must match the body (Mcp-Name after Base64
+// sentinel decoding). Failures are HTTP 400 with -32020.
 function checkStatelessHeaders(req: Request, decoded: unknown): Response | null {
   const protoHdr = req.headers.get("MCP-Protocol-Version");
   const methodHdr = req.headers.get("MCP-Method");
   if (protoHdr !== REVISION_2026_07_28 && methodHdr === null) {
     return null;
   }
-  const reqId = readRequestId(decoded);
-  const bodyMethod = isRecord(decoded) ? decoded.method : undefined;
-  if (methodHdr !== null && methodHdr !== bodyMethod) {
-    return jsonResponse(
-      400,
-      rpcError(reqId, HEADER_MISMATCH, "MCP-Method header disagrees with body method"),
-    );
-  }
-  const bodyVer = readMetaProtocolVersion(decoded);
-  if (protoHdr !== null && bodyVer !== undefined && bodyVer !== protoHdr) {
-    return jsonResponse(
-      400,
-      rpcError(reqId, HEADER_MISMATCH, "MCP-Protocol-Version disagrees with _meta"),
-    );
-  }
-  return null;
+  const body = bodyShape(decoded);
+  const strict = protoHdr === REVISION_2026_07_28 && body.isRequest;
+  const problem =
+    methodHeaderProblem(methodHdr, body.method, strict) ??
+    versionHeaderProblem(protoHdr, decoded) ??
+    nameHeaderProblem(req.headers.get("Mcp-Name"), body, strict);
+  return problem === null
+    ? null
+    : jsonResponse(400, rpcError(readRequestId(decoded), HEADER_MISMATCH, problem));
 }
 
 function nodeRequestHeaders(req: IncomingMessage): Headers {

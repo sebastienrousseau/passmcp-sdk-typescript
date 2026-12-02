@@ -165,3 +165,51 @@ test("Streamable HTTP refuses a missing _meta field with 400 and -32602", async 
   );
   assert.equal(viaServer.status, 400);
 });
+
+test("Streamable HTTP validates Mcp-Method and Mcp-Name with -32020", async () => {
+  const handler = new StreamableHttpHandler(buildServer());
+  const callBody = {
+    jsonrpc: "2.0",
+    id: 1,
+    method: "tools/call",
+    params: { name: "status", arguments: {}, _meta: STATELESS_META },
+  };
+  const cases: Array<[string, Record<string, string>]> = [
+    ["missing Mcp-Method", { ...HDR_2026, "Mcp-Name": "status" }],
+    ["missing Mcp-Name", { ...HDR_2026, "Mcp-Method": "tools/call" }],
+    ["Mcp-Name mismatch", { ...HDR_2026, "Mcp-Method": "tools/call", "Mcp-Name": "other" }],
+    [
+      "undecodable Mcp-Name",
+      { ...HDR_2026, "Mcp-Method": "tools/call", "Mcp-Name": "=?base64?***?=" },
+    ],
+  ];
+  for (const [label, headers] of cases) {
+    const resp = await handler.fetch(post(headers, callBody));
+    assert.equal(resp.status, 400, label);
+    assert.equal(await errorCode(resp), HEADER_MISMATCH, label);
+  }
+  const ok = await handler.fetch(
+    post({ ...HDR_2026, "Mcp-Method": "tools/call", "Mcp-Name": "status" }, callBody),
+  );
+  assert.equal(ok.status, 200);
+});
+
+test("Streamable HTTP decodes a base64 sentinel Mcp-Name before comparing", async () => {
+  const srv = new McpServer({ name: "uris", version: "1" });
+  const uri = "docs://café";
+  srv.registerResource({ uri, name: "cafe" }, () => "menu");
+  const handler = new StreamableHttpHandler(srv);
+  const encoded = `=?base64?${Buffer.from(uri, "utf8").toString("base64")}?=`;
+  const resp = await handler.fetch(
+    post(
+      { ...HDR_2026, "Mcp-Method": "resources/read", "Mcp-Name": encoded },
+      {
+        jsonrpc: "2.0",
+        id: 1,
+        method: "resources/read",
+        params: { uri, _meta: STATELESS_META },
+      },
+    ),
+  );
+  assert.equal(resp.status, 200);
+});
