@@ -40,3 +40,22 @@ test("McpClient sends protocolVersion and clientCapabilities in every request _m
     assert.deepEqual(meta?.[CLIENT_CAPABILITIES], {}, req.method);
   }
 });
+
+test("HttpClientTransport mirrors Mcp-Name, base64-encoding unsafe values", async () => {
+  const handler = new StreamableHttpHandler(demoServer());
+  const names: Array<string | null> = [];
+  const client = McpClient.fromHttp("https://mcp.example.com/mcp", {
+    protocolVersion: REVISION_2026_07_28,
+    fetchFn: async (input, init) => {
+      const req = input instanceof Request ? input : new Request(input, init);
+      names.push(req.headers.get("Mcp-Name"));
+      return handler.fetch(req);
+    },
+  });
+  const out = await client.callTool("status");
+  assert.equal(out.resultType, "complete");
+  const read = await client.readResource("docs://café");
+  assert.equal(Array.isArray(read.contents), true);
+  const encoded = `=?base64?${Buffer.from("docs://café", "utf8").toString("base64")}?=`;
+  assert.deepEqual(names.slice(-2), ["status", encoded]);
+});

@@ -71,6 +71,45 @@ function readMetaProtocolVersion(decoded: unknown): string | undefined {
   return typeof bodyVer === "string" ? bodyVer : undefined;
 }
 
+// The Streamable HTTP binding mirrors params.name or params.uri into
+// Mcp-Name for these methods.
+const NAME_FIELDS: Readonly<Record<string, string>> = {
+  "tools/call": "name",
+  "prompts/get": "name",
+  "resources/read": "uri",
+};
+
+function targetName(method: unknown, params: unknown): string | undefined {
+  if (typeof method !== "string" || !Object.hasOwn(NAME_FIELDS, method) || !isRecord(params)) {
+    return undefined;
+  }
+  const val = params[NAME_FIELDS[method]];
+  return typeof val === "string" && val !== "" ? val : undefined;
+}
+
+const SENTINEL_PREFIX = "=?base64?";
+const SENTINEL_SUFFIX = "?=";
+
+function isSentinel(v: string): boolean {
+  return v.startsWith(SENTINEL_PREFIX) && v.endsWith(SENTINEL_SUFFIX);
+}
+
+// headerSafe reports whether v can travel as a plain RFC 9110 field value:
+// visible ASCII, space and tab, no leading or trailing whitespace, and not
+// mistakable for the Base64 sentinel.
+function headerSafe(v: string): boolean {
+  if (isSentinel(v) || /^[ \t]|[ \t]$/.test(v)) {
+    return false;
+  }
+  return /^[\x20-\x7e\t]*$/.test(v);
+}
+
+function encodeHeaderValue(v: string): string {
+  return headerSafe(v)
+    ? v
+    : `${SENTINEL_PREFIX}${Buffer.from(v, "utf8").toString("base64")}${SENTINEL_SUFFIX}`;
+}
+
 function checkStatelessHeaders(req: Request, decoded: unknown): Response | null {
   const protoHdr = req.headers.get("MCP-Protocol-Version");
   const methodHdr = req.headers.get("MCP-Method");
@@ -301,6 +340,10 @@ export class HttpClientTransport {
     if (this.protocolVersion === REVISION_2026_07_28) {
       hdrs["MCP-Protocol-Version"] = REVISION_2026_07_28;
       hdrs["MCP-Method"] = payload.method;
+      const name = targetName(payload.method, payload.params);
+      if (name !== undefined) {
+        hdrs["Mcp-Name"] = encodeHeaderValue(name);
+      }
     }
     const resp = await this.fetchFn(this.endpoint, {
       method: "POST",
