@@ -26,6 +26,8 @@ export const HEADER_MISMATCH = -32020;
 
 export const META_SERVER_INFO = "io.modelcontextprotocol/serverInfo";
 export const META_PROTOCOL_VERSION = "io.modelcontextprotocol/protocolVersion";
+export const META_CLIENT_CAPABILITIES = "io.modelcontextprotocol/clientCapabilities";
+export const META_CLIENT_INFO = "io.modelcontextprotocol/clientInfo";
 
 export class JsonRpcError extends Error {
   readonly code: number;

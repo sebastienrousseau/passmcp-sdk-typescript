@@ -13,7 +13,11 @@ import {
   JsonRpcError,
   type JsonRpcRequest,
   type JsonRpcResponse,
+  META_CLIENT_CAPABILITIES,
+  META_CLIENT_INFO,
+  META_PROTOCOL_VERSION,
   METHOD_NOT_FOUND,
+  REVISION_2026_07_28,
   type Tool,
   toolFromWire,
 } from "./types.ts";
@@ -21,6 +25,31 @@ import {
 export type TransportCallable = (
   request: JsonRpcRequest,
 ) => Promise<JsonRpcResponse | null> | JsonRpcResponse | null;
+
+const CLIENT_INFO = { name: "@passmcp/sdk", version: "0.0.10" };
+
+// withRequestMeta adds the per-request metadata 2026-07-28 requires on every
+// request. initialize is the handshake-era opener and keeps its own shape;
+// a handshake-era server ignores the extra _meta keys.
+function withRequestMeta(
+  method: string,
+  params: Record<string, unknown> | undefined,
+): Record<string, unknown> | undefined {
+  if (method === "initialize") {
+    return params;
+  }
+  const base = params ?? {};
+  const meta = isRecord(base._meta) ? base._meta : {};
+  return {
+    ...base,
+    _meta: {
+      [META_PROTOCOL_VERSION]: REVISION_2026_07_28,
+      [META_CLIENT_INFO]: CLIENT_INFO,
+      [META_CLIENT_CAPABILITIES]: {},
+      ...meta,
+    },
+  };
+}
 
 export class PolicyViolationError extends Error {
   constructor(message: string) {
@@ -211,11 +240,12 @@ export class McpClient {
   ): Promise<Record<string, unknown>> {
     this.policy.checkTarget(this.transportKind, this.endpoint);
     this.nextId += 1;
+    const wireParams = withRequestMeta(method, params);
     const req: JsonRpcRequest = {
       jsonrpc: "2.0",
       id: this.nextId,
       method,
-      ...(params !== undefined ? { params } : {}),
+      ...(wireParams !== undefined ? { params: wireParams } : {}),
     };
     const response = await this.send(req);
     if (!response) {
@@ -256,7 +286,7 @@ export class McpClient {
     const initRes = await this.call("initialize", {
       protocolVersion,
       capabilities: {},
-      clientInfo: { name: "@passmcp/sdk", version: "0.0.10" },
+      clientInfo: CLIENT_INFO,
     });
     await this.send({ jsonrpc: "2.0", method: "notifications/initialized" });
     return initRes;
