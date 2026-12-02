@@ -76,6 +76,11 @@ jobs:
       - name: Runnable example
         run: make example
 
+      # Builds dist/ and installs the tarball npm would publish into a
+      # scratch consumer, which must load it and type-check against it.
+      - name: Package check
+        run: make pack-check
+
       - name: Family manifest check
         if: matrix.node-version == '24'
         run: make family

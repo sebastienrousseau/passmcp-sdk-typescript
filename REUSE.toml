@@ -19,7 +19,7 @@ SPDX-FileCopyrightText = "2026 Sebastien Rousseau <sebastian.rousseau@gmail.com>
 SPDX-License-Identifier = "Apache-2.0"
 
 [[annotations]]
-path = [".gitignore", "package.json", "package-lock.json", "tsconfig.json", "ci/requirements.txt"]
+path = [".gitignore", "package.json", "package-lock.json", "tsconfig.json", "tsconfig.build.json", "ci/requirements.txt"]
 precedence = "aggregate"
 SPDX-FileCopyrightText = "2026 Sebastien Rousseau <sebastian.rousseau@gmail.com>"
 SPDX-License-Identifier = "Apache-2.0"

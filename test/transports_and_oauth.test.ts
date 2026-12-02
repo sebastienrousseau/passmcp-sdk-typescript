@@ -97,7 +97,7 @@ test("StdioTransport connects in-memory and spawns examples/stdio-server.mjs", a
 
   const childClient = McpClient.fromStdio({
     command: process.execPath,
-    args: [STDIO_SERVER_PATH],
+    args: ["--conditions=source", STDIO_SERVER_PATH],
   });
   try {
     const childDisc = await childClient.discover();

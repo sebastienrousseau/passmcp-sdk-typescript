@@ -4,12 +4,13 @@
 NODE ?= node
 REUSE ?= reuse
 
-.PHONY: check build typecheck docs-check test fuzz lint reuse family lockstep example
+.PHONY: check build typecheck docs-check pack-check test fuzz lint reuse family lockstep example
 FUZZ_RUNS ?= 20000
 
-check: build lint typecheck docs-check reuse test example
+check: build lint typecheck docs-check reuse test example pack-check
 
-build:
+# dist/: the ESM modules and type declarations the npm package ships.
+build: node_modules/.package-lock.json
 	$(NODE) --no-warnings=ExperimentalWarning scripts/build.mjs
 
 # The only packages are development ones (fast-check, TypeScript and the
@@ -26,12 +27,14 @@ typecheck: node_modules/.package-lock.json
 docs-check:
 	$(NODE) scripts/docs-check.mjs
 
+# Tests and examples import the package by name; the "source" export
+# condition points that at src/ instead of the built dist/.
 test: node_modules/.package-lock.json
-	$(NODE) --test test/*.test.ts
+	$(NODE) --conditions=source --test test/*.test.ts
 
 # A longer run of the fast-check properties in test/fuzz.test.ts.
 fuzz: node_modules/.package-lock.json
-	FUZZ_RUNS=$(FUZZ_RUNS) $(NODE) --test test/fuzz.test.ts
+	FUZZ_RUNS=$(FUZZ_RUNS) $(NODE) --conditions=source --test test/fuzz.test.ts
 
 lint:
 	$(NODE) scripts/lint.mjs
@@ -46,4 +49,9 @@ lockstep:
 	./scripts/lockstep.sh
 
 example:
-	$(NODE) examples/quickstart.ts
+	$(NODE) --conditions=source examples/quickstart.ts
+
+# The tarball npm would publish installs, loads and type-checks in a
+# scratch consumer project.
+pack-check: build
+	./scripts/pack-check.sh

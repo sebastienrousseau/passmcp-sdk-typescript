@@ -19,3 +19,4 @@ Local equivalents of every CI gate for `passmcp-sdk-typescript` (Node.js 22+ / T
 | Ecosystem manifest check | `make family` |
 | Lockstep version check | `make lockstep` |
 | Runnable example | `make example` |
+| Published package loads and type-checks | `make pack-check` |

@@ -96,6 +96,14 @@ release stream with its first signed tag.
 
 ### Fixed
 
+- **The npm package loads**: `package.json` exported `./src/index.ts`, and
+  Node.js refuses to strip types under `node_modules`
+  (`ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING`), so an installed package
+  could not be imported. The package now ships `dist/` (ESM JavaScript and
+  `.d.ts` declarations from `tsc`, built by `make build`) and exports it,
+  with a `source` condition that tests and examples use to run `src/`.
+  `make pack-check` installs the packed tarball into a scratch project,
+  imports it and type-checks against it; `make check` and CI run it.
 - **`parseBearerChallenge` reads quoted-pairs** (RFC 9110 quoted-string): a
   `\"` or `\\` inside a quoted auth-param value is unescaped instead of
   ending the value early, so it reads back every value `buildBearerChallenge`

@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Sebastien Rousseau <sebastian.rousseau@gmail.com>
 // SPDX-License-Identifier: Apache-2.0
 
+import { spawnSync } from "node:child_process";
 import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { stripTypeScriptTypes } from "node:module";
 import { join, resolve } from "node:path";
@@ -22,5 +23,18 @@ for (const entry of entries) {
   writeFileSync(join(DIST_DIR, outName), rewritten, "utf8");
 }
 
+// Type declarations for consumers, from tsc (tsconfig.build.json), with
+// the same .ts -> .js specifier rewrite as the modules.
+const tsc = spawnSync("npx", ["--no-install", "tsc", "--project", join(ROOT, "tsconfig.build.json")], {
+  stdio: "inherit",
+});
+if (tsc.status !== 0) {
+  process.exit(tsc.status ?? 1);
+}
+for (const name of readdirSync(DIST_DIR).filter((n) => n.endsWith(".d.ts"))) {
+  const decl = readFileSync(join(DIST_DIR, name), "utf8");
+  writeFileSync(join(DIST_DIR, name), decl.replace(/(from\s+["']\.\/[^"']+)\.ts(["'])/g, "$1.js$2"));
+}
+
 await import(pathToFileURL(join(DIST_DIR, "index.js")).href);
-console.log(`build: emitted ${entries.length} ESM modules to dist/`);
+console.log(`build: emitted ${entries.length} ESM modules and their declarations to dist/`);
