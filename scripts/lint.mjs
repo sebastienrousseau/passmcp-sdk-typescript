@@ -1,8 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Sebastien Rousseau <sebastian.rousseau@gmail.com>
 // SPDX-License-Identifier: Apache-2.0
 
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { spawnSync } from "node:child_process";
+import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -39,17 +38,5 @@ for (const file of files) {
 }
 
 await import(pathToFileURL(join(ROOT, "src", "index.ts")).href);
-
-if (existsSync(join(ROOT, "node_modules", "@types", "node"))) {
-  const tscCheck = spawnSync("tsc", ["--version"], { stdio: "ignore" });
-  if (tscCheck.status === 0) {
-    const res = spawnSync("tsc", ["--project", join(ROOT, "tsconfig.json")], {
-      stdio: "inherit",
-    });
-    if (res.status !== 0) {
-      process.exit(res.status ?? 1);
-    }
-  }
-}
 
 console.log(`lint: ${files.length} source files verified with zero warnings`);

@@ -35,6 +35,12 @@ release stream with its first signed tag.
   dependency, installed from `package-lock.json`; the package still has no
   runtime dependencies.
 
+- **Strict type check in the gate**: `make typecheck` runs `tsc` (TypeScript
+  `7.0.2`, strict, no emit) over `src`, `test` and `examples` against the
+  Node.js 22 types (`@types/node` `22.20.7`, the oldest supported runtime);
+  `make check` and CI run it unconditionally. It reported no errors once
+  the Node.js types were declared in `tsconfig.json`.
+
 ### Changed
 
 - **Stateless requests must carry their `_meta`** (MCP `2026-07-28`): a request

@@ -4,19 +4,23 @@
 NODE ?= node
 REUSE ?= reuse
 
-.PHONY: check build test fuzz lint reuse family lockstep example
+.PHONY: check build typecheck test fuzz lint reuse family lockstep example
 FUZZ_RUNS ?= 20000
 
-check: build lint reuse test example
+check: build lint typecheck reuse test example
 
 build:
 	$(NODE) --no-warnings=ExperimentalWarning scripts/build.mjs
 
-# The only packages are development ones (fast-check and what it pulls
-# in), installed exactly as package-lock.json records them, with install
-# scripts off.
+# The only packages are development ones (fast-check, TypeScript and the
+# Node.js types), installed exactly as package-lock.json records them,
+# with install scripts off.
 node_modules/.package-lock.json: package-lock.json
 	npm ci --ignore-scripts
+
+# Strict type check of src, test and examples (tsconfig.json), no output.
+typecheck: node_modules/.package-lock.json
+	npx --no-install tsc --project tsconfig.json
 
 test: node_modules/.package-lock.json
 	$(NODE) --test test/*.test.ts

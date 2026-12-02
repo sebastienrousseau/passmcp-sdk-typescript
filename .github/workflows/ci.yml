@@ -48,16 +48,20 @@ jobs:
           "${RUNNER_TEMP}/lint/bin/pip" install --disable-pip-version-check \
             --require-hashes --no-deps -r ci/requirements.txt
 
+      # fast-check, TypeScript and the Node.js types are the only packages,
+      # all development ones; npm ci installs exactly what
+      # package-lock.json records, install scripts off.
+      - name: Install development dependencies (lockfile)
+        run: npm ci --ignore-scripts
+
       - name: Lint
         run: make lint
 
+      - name: Type check (tsc, strict)
+        run: make typecheck
+
       - name: REUSE compliance
         run: make reuse REUSE="${RUNNER_TEMP}/lint/bin/reuse"
-
-      # fast-check is the only package, a development one; npm ci installs
-      # exactly what package-lock.json records, install scripts off.
-      - name: Install development dependencies (lockfile)
-        run: npm ci --ignore-scripts
 
       - name: Unit, conformance and property tests
         run: make test

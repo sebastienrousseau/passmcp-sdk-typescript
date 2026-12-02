@@ -13,6 +13,7 @@ Local equivalents of every CI gate for `passmcp-sdk-typescript` (Node.js 22+ / T
 | Unit, conformance & property tests | `make test` |
 | Fuzzing (fast-check, 20 000 runs per property) | `make fuzz` |
 | Linter / static analysis | `make lint` |
+| Strict type check (`tsc`) | `make typecheck` |
 | REUSE / SPDX compliance | `reuse lint` |
 | Ecosystem manifest check | `make family` |
 | Lockstep version check | `make lockstep` |
