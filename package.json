@@ -42,7 +42,7 @@
     "attestation"
   ],
   "devDependencies": {
-    "@types/node": "22.20.7",
+    "@types/node": "26.6.11",
     "fast-check": "4.11.0",
     "typescript": "7.0.2"
   },
