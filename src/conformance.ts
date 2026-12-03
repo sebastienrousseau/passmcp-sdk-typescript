@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 Sebastien Rousseau <sebastian.rousseau@gmail.com>
+// SPDX-FileCopyrightText: 2026 Sebastien Rousseau <sebastienrousseau@users.noreply.github.com>
 // SPDX-License-Identifier: Apache-2.0
 
 // Envelope rules of MCP 2026-07-28 that apply to every request rather than

@@ -3,7 +3,7 @@
   "version": "0.0.11",
   "description": "Apache-2.0 TypeScript MCP client and server SDK with capability-gated 2026-07-28 conformance and offline passmcp attestation verification.",
   "license": "Apache-2.0",
-  "author": "Sebastien Rousseau <sebastian.rousseau@gmail.com>",
+  "author": "Sebastien Rousseau <sebastienrousseau@users.noreply.github.com>",
   "type": "module",
   "exports": {
     ".": {

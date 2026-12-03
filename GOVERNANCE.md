@@ -1,4 +1,4 @@
-<!-- SPDX-FileCopyrightText: 2026 Sebastien Rousseau <sebastian.rousseau@gmail.com> -->
+<!-- SPDX-FileCopyrightText: 2026 Sebastien Rousseau <sebastienrousseau@users.noreply.github.com> -->
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 
 # Governance
@@ -8,7 +8,7 @@ is ([passmcp GOVERNANCE.md](https://github.com/sebastienrousseau/passmcp/blob/ma
 
 ## Roles
 
-**Maintainer:** Sebastien Rousseau (<sebastian.rousseau@gmail.com>, GitHub
+**Maintainer:** Sebastien Rousseau (<sebastienrousseau@users.noreply.github.com>, GitHub
 `@sebastienrousseau`), responsible for API stability, conformance gates,
 releases, and security response.
 
