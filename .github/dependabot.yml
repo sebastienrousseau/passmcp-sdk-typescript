@@ -22,6 +22,11 @@ updates:
       interval: "weekly"
     commit-message:
       prefix: "chore(deps)"
+    ignore:
+      # @types/node follows engines.node (>=22.6.0): types from a newer
+      # major would let code compile against APIs Node 22 does not have.
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
     groups:
       dev-dependencies:
         patterns:
