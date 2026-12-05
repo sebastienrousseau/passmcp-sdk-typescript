@@ -14,6 +14,13 @@ release stream with its first signed tag.
 
 ## [Unreleased]
 
+### Changed
+
+- **Jazzer.js is withdrawn.** ADR 0002 records that the maintainer withdrew
+  the 2026-12-02 approval of `@jazzer.js/core` on 2026-12-05: it would add
+  105 lockfile entries, a `tar` under a high-severity advisory and a native
+  addon built with CMake. `fast-check` properties stay the SDK's fuzzing.
+
 ## [0.0.11] - 2026-12-03
 
 ### Added
