@@ -3,7 +3,7 @@
 
 # 0002 - Approved development and CI dependencies
 
-**Status:** Accepted · **Date:** 2026-12-02
+**Status:** Accepted · **Date:** 2026-12-02 · **Amended:** 2026-12-05 (Jazzer.js withdrawn)
 
 ## Context
 
@@ -33,7 +33,7 @@ The maintainer approved these on 2026-12-02:
 | `actions/attest-build-provenance` | GitHub Action, release workflow | `v4.2.2`, by commit SHA | Sigstore-signed SLSA provenance for the release archive | Signing and the Sigstore client are cryptography and protocol code we do not write ourselves. |
 | `typescript` | npm, development only | `7.0.2`, exact | One native compiler package for the platform, chosen from 20 optional `@typescript/typescript-<os>-<arch>` packages; Apache-2.0, published by Microsoft | Type checking is the compiler; `tsc` also emits the `.d.ts` declarations the npm package ships. |
 | `@types/node` | npm, development only | `22.20.7`, exact (the oldest supported runtime) | `undici-types` `6.21.0`; both MIT, from DefinitelyTyped | The Node.js API types are maintained upstream; writing our own would drift. |
-| `@jazzer.js/core` | npm, development only | Not installed yet (see below) | 4.0.0: `@jazzer.js/fuzzer`, `instrumentor`, `hooking`, `bug-detectors`, Babel, Istanbul, `cmake-js`, `tar`, `yargs`, `tmp` (105 lockfile entries); Apache-2.0 at the top, published by Code Intelligence | Coverage-guided fuzzing needs libFuzzer bindings and source instrumentation. |
+| `@jazzer.js/core` | npm, development only | Withdrawn on 2026-12-05, never installed (see below) | 4.0.0: `@jazzer.js/fuzzer`, `instrumentor`, `hooking`, `bug-detectors`, Babel, Istanbul, `cmake-js`, `tar`, `yargs`, `tmp` (105 lockfile entries); Apache-2.0 at the top, published by Code Intelligence | Coverage-guided fuzzing needs libFuzzer bindings and source instrumentation. |
 | npm publishing | Registry and release workflow job | `actions/setup-node` `v7.1.0`, by commit SHA | `@passmcp/sdk` on npmjs.com, with npm provenance | Publishing is the registry's. |
 
 The lockfile went from 2 packages to 25, 20 of which are the optional
@@ -44,28 +44,24 @@ Every one of these is installed only for development and CI (`npm ci
 `devDependencies`, and the published package keeps zero runtime
 dependencies.
 
-### Jazzer.js is approved but not installed
+### Jazzer.js: approval withdrawn on 2026-12-05
 
-`@jazzer.js/core` 4.0.0 depends on `@jazzer.js/fuzzer`, which depends on
-`cmake-js` 8.0.0 (`tar ^7.5.6`). On 2026-12-02 every `tar` below 8.0.2 is
-under a published advisory (eighteen of them, seventeen high, among them
-GHSA-mhqm-9wj8-w7r4 and GHSA-7c32-79xj-j3jp), so installing it puts a
-high-severity advisory in the lockfile, which the hygiene rule forbids. A
-`tar` override to 8.0.2 or later clears them, and the fuzzer never runs
-`cmake-js` (it ships prebuilt binaries and is installed with
-`--ignore-scripts`). But 8.0.2 was published on 2026-11-28, and the
-maintainer's npm configuration refuses releases younger than seven days
-(`min-release-age = 7`). Bypassing that supply-chain cooldown is the
-maintainer's decision, not an agent's, so the dependency waits. On
-2026-12-05, 8.0.2 clears the cooldown and the override can be added.
+Jazzer.js was approved on 2026-12-02 but never installed: its build tool,
+`cmake-js` 8.0.0 (`tar ^7.5.6`), put a high-severity `tar` advisory in the
+lockfile, and the patched `tar` 8.0.2 was younger than the maintainer's
+seven-day npm cooldown. A local trial on 2026-12-02 ran Jazzer.js 4.0.0 on
+macOS arm64 against the built `dist/` modules, with `McpServer.handleJson`
+as the target: 653,814 runs in 21 seconds, no crash.
 
-A local trial on 2026-12-02 ran Jazzer.js 4.0.0 on macOS arm64 against the
-built `dist/` modules, with `McpServer.handleJson` as the target:
-653,814 runs in 21 seconds, no crash.
-
-ClusterFuzzLite does not list JavaScript as a supported language, so the
-plan is a native Jazzer.js fuzz job in CI, with a committed corpus that
-`make check` replays.
+On 2026-12-05 the maintainer withdrew the approval. Resolved for 4.0.0,
+`@jazzer.js/core` adds 105 lockfile entries to the 25 the repository has;
+without an override its `tar` still carries a high-severity advisory
+(eight GHSAs in that day's `npm audit`); and its fuzzer is a native addon
+built with CMake. The SDK already fuzzes every parser of untrusted input
+with `fast-check` properties (`test/fuzz.test.ts`), which `make check` runs
+on every pull request and `make fuzz` runs for 20,000 cases. That is the
+portfolio's fallback where ClusterFuzzLite cannot build the language, and
+it stays the SDK's fuzzing. Adopting Jazzer.js again needs a new approval.
 
 ## Consequences
 
